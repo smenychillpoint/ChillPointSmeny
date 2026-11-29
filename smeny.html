@@ -184,6 +184,12 @@
     .menu-pop button{width:100%;text-align:left;margin:0}
     .offline-banner{background:#3a2a0a;border:1px solid #d6912a;color:#ffd79a;padding:10px 14px;margin:0 0 14px;font-size:13px}
     .offline-banner[hidden]{display:none}
+    /* (2026-11-28b) tichý text, kým uloženú kópiu nenahradia aktuálne smeny (renderOfflineBanner) – plávajúci štítok dole v strede, mimo toku
+       stránky (nič neposúva, ťuknutia prechádzajú), pod oknami (.modal 30) a nad obsahom; offline a 🔐 pás ostávajú v toku ako doteraz
+       (2026-11-28b, G5) z-index 24: pod lištou výberu viac dní (.multibar 25), nad horným pásom (.top 10); nad pásmom hlášok (toast dole
+       od 20px), aby ich neprekrýval; pri výbere viac dní (multiMode → trieda multi z renderMultiBar) sa skryje – nezakrýva tlačidlá lišty */
+    .offline-banner.quiet{position:fixed;left:50%;bottom:calc(76px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:24;margin:0;width:max-content;max-width:calc(100% - 32px);pointer-events:none;background:#17191df2;border-color:#3c3f44;color:var(--muted);padding:8px 14px;font-size:12px;text-align:center;box-shadow:0 6px 18px #0008}
+    .offline-banner.quiet.multi{display:none}
     .flexbox{margin-top:10px;padding:10px 12px;background:#1a1030;border:1px solid #5a3a8f;color:#d6c3ff;font-size:13px}
     .sbbox{margin-top:10px;padding:10px 12px;background:#0f1a24;border:1px solid #2a4a6b;color:#bcd8f5;font-size:13px}
     .day .sbc{display:block;color:#9ec5ff;font-size:11px;font-weight:700;margin-top:3px}
@@ -677,7 +683,7 @@
     <div class="legend" id="legend"></div>
     <footer>Každý deň je otvorený na prihlásenie, kým ho vedúci nezavrie. Potom už zmeny robí iba vedúci.
       <!-- pri nahrávaní na GitHub skontroluj: tento súbor = smeny.html (Smeny); index.html je úvodná stránka; pri každej úprave zmeň dátum -->
-      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-11-28· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
+      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-11-28b· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
   </main>
 
   <!-- všetky nastavenia vedúceho pokope (tlačidlo ⚙ Nastavenia hore); obsah #settingsSection sa sem presunie pri štarte -->
@@ -743,7 +749,8 @@
           <div class="manage-row"><input id="dayMinInput" type="number" min="0" max="100" placeholder="napr. 4 (prázdne = nezadané, 0 = netreba)"><button class="primary small" id="dayMinSave">Uložiť</button></div>
           <div class="sub" id="minStatus" style="font-size:12px;margin-top:6px;"></div>
         </div>
-        <div id="limitBox" hidden style="margin-top:10px;">
+        <!-- (2026-11-28b) id dayLimitBox (predtým limitBox – rovnaké id mala časť ⚙ Nastavení, takže otvorenie dňa ju skrylo a toto pole sa neukázalo nikdy) -->
+        <div id="dayLimitBox" hidden style="margin-top:10px;">
           <label>LIMIT ĽUDÍ PRE TENTO DEŇ <span id="limitInfo"></span></label>
           <div class="manage-row"><input id="dayLimitInput" type="number" min="0" max="100" placeholder="prázdne = podľa dňa v týždni, 0 = bez limitu"><button class="primary small" id="dayLimitSave">Uložiť</button></div>
         </div>
@@ -1310,6 +1317,14 @@
   let availOffset=0, callRange='next14', checkRange='next14', callMode='auto', callDays=[];
   let batchRange='week', batchRes=[], batchRan=false;
   let swapsLoaded=false;
+  // ⚡ (2026-11-28b) okamžité zobrazenie z uloženej kópie (bootFromCache): liveSched/liveEmp = prišli živé dáta rozvrhu / zamestnancov
+  // (aj chyba odberu → liveErr), liveCfg = uzly nastavení z odberov (true = živé dáta, false = chyba), cachePend = uzly, ktoré sú na
+  // obrazovke ešte z kópie – kým nie je prázdny, platí stav z kópie (offlineFromCache, zápisy zablokované); cacheSlow = tichý text po ~1,2 s
+  let liveSched=false, liveEmp=false, liveErr=false, bootDone=false, cacheSlow=false, cacheSlowT=null;
+  const liveCfg=new Map(), cachePend=new Set();
+  // (2026-11-28b) z čoho sú naplnené polia poznámky, minima a limitu v okne dňa (openShift): deň a či to bolo ešte zo stavu z kópie;
+  // (2026-11-28b, G1) v = čo do ktorého poľa naposledy vložila appka (id → text) – rovnaký text v poli = používateľ ho nezmenil
+  let dayFill={ key:'', cache:false, v:{} };
   // 5 stupňov hodnotenia od najlepšieho po najhoršieho (uložené hodnoty green/yellow/red ostávajú platné)
   const RATING_ORDER=['green','lime','yellow','orange','red'];
   const RATING_LABEL={green:'Výborný', lime:'Dobrý', yellow:'Priemerný', orange:'Slabší', red:'Slabý'};
@@ -1466,6 +1481,7 @@
   // (2026-11-15) otvorí ⚙ Nastavenia a v nich rozbalí časť sec (id <details>: featBox, limitBox, weekBox, periodBox, ckCfgBox),
   // alebo rozbalí časť pod kalendárom (rosterBox, statsBox, historyBox, backupBox) a posunie ju na obrazovku
   function openSettingsSec(sec){
+    if(notLive()) return;   // (2026-11-28b, G2) poistka: nastavenia nie nad uloženou kópiou (openSecWhenLoaded na koniec kópie čaká)
     let el=/^[A-Za-z]+$/.test(sec) ? $(sec) : null;
     // skrytá časť (podľa dní / obdobia bez limitu a minima, vypnuté checklisty) → otvorí sa tá, kde sa zapína
     if(el && el.style.display==='none'){
@@ -1480,9 +1496,14 @@
   // odkryjú až po načítaní, inak by sa pri pomalšom pripojení ukázalo „Táto časť je vypnutá“ a otvorila iná časť
   function openSecWhenLoaded(sec, n=0){
     if(!manager) return;
+    // (2026-11-28b, G2) kým je na obrazovke niečo z uloženej kópie (offlineFromCache), čaká sa bez limitu pokusov (každých 500 ms) –
+    // nastavenia sa z kópie neotvárajú (bez internetu stav z kópie trvá, kým neprídu živé dáta); potom ďalej ako doteraz
+    if(offlineFromCache) return setTimeout(()=>openSecWhenLoaded(sec, n), 500);
     if(!(scheduleLoaded && employeesLoaded && featLoaded) && n<40) return setTimeout(()=>openSecWhenLoaded(sec, n+1), 200);
     setTimeout(()=>openSettingsSec(sec), 300);
   }
+  // (2026-11-28b, G6) odkaz z úvodu (#nastavenia/<časť>), ktorý onAuthStateChanged zmazal z adresy – bootFailed ho pred reloadom vráti
+  let secLink='';
   async function initDb(){
     try{
       firebase.initializeApp(firebaseConfig);
@@ -1509,7 +1530,7 @@
       boardRef = rtdb.ref('board');
       menuRef = rtdb.ref('menu');
       todosRef = rtdb.ref('todos');
-      dbAvailable = true; dbReady = true;
+      dbReady = true; if(!offlineFromCache) dbAvailable = true;   // (2026-11-28b) stav z uloženej kópie (zápisy zablokované) sa tu neprepíše
       try{ rtdb.ref('.info/connected').on('value', snap=>onConnectionChange(snap.val()===true)); }catch(e){}
       try{ rtdb.ref('.info/serverTimeOffset').on('value', snap=>{ const v=snap.val(); if(typeof v==='number'){ srvOffset=v; srvBase=Date.now()-performance.now(); } }); }catch(e){}
       try{ if(window.addEventListener) window.addEventListener('offline', ()=>{ netConnected=false; goOffline(); }); }catch(e){}
@@ -1544,6 +1565,9 @@
             auth.signOut().catch(()=>{ devNeed=true; renderAll(); });
             return;
           }
+          // (2026-11-28b) odhlásenie (predtým bol prihlásený účet – bootDone), kým je na obrazovke uložená kópia → kópiu zmazať a stránku
+          // načítať znova bez dát (renderAll bez dát prekreslí len horný pás, kalendár z kópie by ostal)
+          if(!u && offlineFromCache && bootDone){ dropCache(); location.reload(); return; }
           // (2026-10-31) dáta až po prihlásení; bez účtu sa prihlási zariadenie
           if(u){ devNeed=false; devErr=''; startData(); }
           else { stopData(); devAutoLogin(); }
@@ -1554,9 +1578,12 @@
           else if(viewAsName){ viewAsName=''; myName=''; try{ ['cp_viewAs','cp_myname','waiter'].forEach(k=>localStorage.removeItem(k)); }catch(e){} }   // režim 👁 bez vedúceho nesmie nechať cudzie meno
           // z úvodnej stránky "smeny.html#nastavenia" -> rovno okno ⚙ Nastavenia (len vedúci) – 2026-10-19
           // (2026-11-15) aj „#nastavenia/rosterBox“ a pod. z ⚙ Nastavení na úvode → rovno tá časť (openSettingsSec)
-          if(manager && /^#nastavenia(\/|$)/.test(location.hash)){ const sec=location.hash.split('/')[1]||''; try{ window.history.replaceState(null,'',location.pathname); }catch(e){} openSecWhenLoaded(sec); }
+          if(manager && /^#nastavenia(\/|$)/.test(location.hash)){ const sec=location.hash.split('/')[1]||''; secLink=location.hash; try{ window.history.replaceState(null,'',location.pathname); }catch(e){} openSecWhenLoaded(sec); }
           resetIdle();
           if(manager){ attachRatings(); attachHistory(); attachTargets(); attachPNotes(); if(latestRaw) migrateWrite(latestRaw,true); } else { detachRatings(); detachHistory(); detachTargets(); detachPNotes(); }
+          // ⚡ (2026-11-28b) rola je už známa naisto a odbery sú odoslané → hneď naposledy uložený kalendár z tohto zariadenia (len raz a len
+          // kým neprišli živé dáta; kreslí sa v ďalšej úlohe – bootFromCache). renderAll tu bez dát obnoví len pás hore.
+          if(u) bootFromCache();
           renderAll();
         });
       }
@@ -1575,85 +1602,90 @@
   // zariadenie sa prihlási heslom uloženým na úvode; bez neho / so zlým heslom → pás hore s odkazom na úvod (🔐 karta)
   async function devAutoLogin(){
     let pw=''; try{ pw=localStorage.getItem('cp_devpw')||''; }catch(e){}
-    if(!pw || !auth){ devNeed=true; renderAll(); return; }
+    // (2026-11-28b) bez hesla / so zlým heslom sa uložená kópia zmaže (leaveCache; ak je práve na obrazovke, stránka sa načíta znova bez dát);
+    // pri chybe siete ostáva (zobrazenie bez internetu)
+    if(!pw || !auth){ devNeed=true; if(!pw && leaveCache()) return; renderAll(); return; }
     try{ await auth.signInWithEmailAndPassword(DEVICE_EMAIL, pw); }
     catch(e){
-      if(BAD_PW.test((e&&e.code)||'')){ try{ localStorage.removeItem('cp_devpw'); }catch(er){} devErr='Uložené heslo zariadenia už neplatí – zadaj nové na úvode.'; }
+      if(BAD_PW.test((e&&e.code)||'')){ try{ localStorage.removeItem('cp_devpw'); }catch(er){} devErr='Uložené heslo zariadenia už neplatí – zadaj nové na úvode.'; if(leaveCache()) return; }
       else devErr='Zariadenie sa nepodarilo prihlásiť – skontroluj internet.';
       devNeed=true; renderAll();
     }
   }
   function startData(){
     if(dataSubs.length || !scheduleRef) return;
-    if(!offlineMode) dbAvailable=dbReady;   // chyba oprávnenia z doby bez prihlásenia nemá blokovať zápisy
+    // chyba oprávnenia z doby bez prihlásenia nemá blokovať zápisy; (2026-11-28b) stav z uloženej kópie (zápisy zablokované) sa tu neprepíše
+    liveErr=false; if(!offlineMode && !offlineFromCache) dbAvailable=dbReady;
+    // (2026-11-28b) liveSched/liveEmp + liveGot: živé dáta nahradili kópiu; pri chybe odberu sa kópia nenechá (ako bez nej – prázdne)
     sub(scheduleRef, snap=>{
       let raw = snap.val() || {};
       if(needsMigration(raw)){ latestRaw=raw; migrateWrite(raw); raw = migrateDays(raw); } else latestRaw=null;
       schedule = { days: raw };
-      scheduleLoaded=true; renderSoon(); saveCacheSoon();
-    }, err=>{ dbAvailable=false; scheduleLoaded=true; renderSoon(); });
+      scheduleLoaded=true; liveSched=true; liveGot('schedule'); renderSoon(); saveCacheSoon();
+    }, err=>{ if(cachePend.has('schedule')) schedule={ days:{} }; dbAvailable=false; liveErr=true; scheduleLoaded=true; liveSched=true; liveGot('schedule'); renderSoon(); });
     sub(employeesRef, snap=>{
       const val = snap.val();
       if(Array.isArray(val)) employees = { list: val.filter(Boolean) };
       else if(val && typeof val==='object') employees = { list: Object.values(val).filter(Boolean) };
       else { employees = { list: [] }; seedEmployees(); }
-      employeesLoaded=true; renderSoon(); saveCacheSoon();
-    }, err=>{ dbAvailable=false; employeesLoaded=true; renderSoon(); });
+      employeesLoaded=true; liveEmp=true; liveGot('employees'); renderSoon(); saveCacheSoon();
+    }, err=>{ if(cachePend.has('employees')) employees={ list:[] }; dbAvailable=false; liveErr=true; employeesLoaded=true; liveEmp=true; liveGot('employees'); renderSoon(); });
+    // (2026-11-28b) cfgGot(uzol, 1|chyba): uzol, ktorý je aj v uloženej kópii (cfg) – živé dáta ju nahradia, uložia sa do kópie (saveCacheSoon)
     // Limity: predvolene vypnuté, kým ich vedúci nezapne
     sub(settingsRef, snap=>{
       const v=snap.val()||{};
       limitCfg={ enabled: v.enabled===true, defaultLimit: Number(v.defaultLimit)||0 };
-      renderSoon();
-    }, err=>{});
+      cfgGot('limits',1); renderSoon();
+    }, err=>{ cfgGot('limits'); });
     // Minimum ľudí na deň: predvolene vypnuté, kým ho vedúci nezapne
     sub(minRef, snap=>{
       const v=snap.val()||{};
       minCfg={ enabled: v.enabled===true, people: Number(v.people)||0 };
-      renderSoon();
-    }, err=>{});
+      cfgGot('min',1); renderSoon();
+    }, err=>{ cfgGot('min'); });
     // Minimum a limit podľa dňa v týždni (leto / zima)
     sub(weekRef, snap=>{
       const v=snap.val()||{};
       weekCfg={ summerFrom:Number(v.summerFrom)||5, summerTo:Number(v.summerTo)||9, summer:v.summer||{}, winter:v.winter||{} };
-      renderSoon();
-    }, err=>{});
+      cfgGot('weekdays',1); renderSoon();
+    }, err=>{ cfgGot('weekdays'); });
     // Nástenka oznamov a ich potvrdenia
-    sub(noticesRef, snap=>{ notices=snap.val()||{}; renderSoon(); }, err=>{ notices={}; });
-    sub(noticeAcksRef, snap=>{ noticeAcks=snap.val()||{}; renderSoon(); }, err=>{ noticeAcks={}; });
-    sub(flexRef, snap=>{ flex=snap.val()||{}; renderSoon(); }, err=>{ flex={}; });
+    sub(noticesRef, snap=>{ notices=snap.val()||{}; cfgGot('notices',1); renderSoon(); }, err=>{ notices={}; cfgGot('notices'); });
+    sub(noticeAcksRef, snap=>{ noticeAcks=snap.val()||{}; cfgGot('noticeAcks',1); renderSoon(); }, err=>{ noticeAcks={}; cfgGot('noticeAcks'); });
+    sub(flexRef, snap=>{ flex=snap.val()||{}; cfgGot('flex',1); renderSoon(); }, err=>{ flex={}; cfgGot('flex'); });
     // Chýba/Kúpiť sa zapisuje a odškrtáva už len na úvodnej stránke (index.html) - tu sa len načíta (počty, upratovanie)
     sub(boardRef, snap=>{ board=snap.val()||{}; pruneBoard(); renderSoon(); }, err=>{ board={}; });
     sub(menuRef, snap=>{ menu=snap.val()||{}; renderSoon(); }, err=>{ menu={}; });
-    sub(todosRef, snap=>{ todos=snap.val()||{}; renderSoon();
+    sub(todosRef, snap=>{ todos=snap.val()||{}; cfgGot('todos',1); renderSoon();
       if(!todoHashDone){ todoHashDone=true; if(location.hash==='#ulohy'){ try{ window.history.replaceState(null,'',location.pathname); }catch(e){} openTodo(); } }
-    }, err=>{ todos={}; });
+    }, err=>{ todos={}; cfgGot('todos'); });
     // prístupy nastavené vedúcim na úvodnej stránke (settings/hubAccess): kto má Smeny vypnuté, odhlási sa
     sub(rtdb.ref('settings/hubAccess'), snap=>{ hubAccess=snap.val()||{};
       if(myName && !manager && !hubAllowed(myName,'smeny')){ myName=''; localStorage.removeItem('cp_myname'); showToast('Nemáš prístup do Smien. Ozvi sa vedúcemu.', 4000); }
       renderSoon();
     }, err=>{});
-    sub(weekWantRef, snap=>{ weekWant=snap.val()||{}; renderSoon(); }, err=>{ weekWant={}; });
+    sub(weekWantRef, snap=>{ weekWant=snap.val()||{}; cfgGot('weekwant',1); renderSoon(); }, err=>{ weekWant={}; cfgGot('weekwant'); });
     // Vypínanie funkcií
     // featLoaded: kým sa nenačítajú nastavenia funkcií, feat() vracia "zapnuté" → pripomienka potvrdenia účasti
     // čaká na načítanie (inak vyskočila, aj keď je funkcia vypnutá, a potvrdenie sa potom ticho neuložilo)
-    sub(featRef, snap=>{ featCfg=snap.val()||{}; featLoaded=true;
+    sub(featRef, snap=>{ featCfg=snap.val()||{}; featLoaded=true; cfgGot('features',1);
       if(!feat('confirm') && $('cfRemindModal').classList.contains('open')) $('cfRemindModal').classList.remove('open');
-      renderSoon(); }, err=>{ featLoaded=true; });
+      renderSoon(); }, err=>{ featLoaded=true; cfgGot('features'); });
     sub(checkRef, snap=>{
       const v=snap.val()||{}; const arr=x=>(Array.isArray(x)?x:Object.values(x||{})).filter(t=>typeof t==='string' && t.trim());
-      checkCfg={ open:arr(v.open), close:arr(v.close) }; renderSoon();
-    }, err=>{});
+      checkCfg={ open:arr(v.open), close:arr(v.close) }; cfgGot('checklists',1); renderSoon();
+    }, err=>{ cfgGot('checklists'); });
     sub(tplRef, snap=>{ const v=snap.val()||{}; tplCfg={ call:typeof v.call==='string'?v.call:'', notice:typeof v.notice==='string'?v.notice:'' }; renderSoon(); }, err=>{});
     // Obdobia s vlastným minimom a limitom
     sub(periodsRef, snap=>{
       const v=snap.val();
       periods=(Array.isArray(v)?v:Object.values(v||{})).filter(x=>x && x.from && x.to);
-      renderSoon();
-    }, err=>{});
+      cfgGot('periods',1); renderSoon();
+    }, err=>{ cfgGot('periods'); });
     // Pravidelné „nemôžem“ zamestnancov
-    sub(recurringRef, snap=>{ recurring=snap.val()||{}; renderSoon(); }, err=>{ recurring={}; });
+    sub(recurringRef, snap=>{ recurring=snap.val()||{}; cfgGot('recurring',1); renderSoon(); }, err=>{ recurring={}; cfgGot('recurring'); });
     // Žiadosti o výmenu smien
-    sub(swapsRef, snap=>{ swaps=snap.val()||{}; swapsLoaded=true; renderSoon(); }, err=>{ swaps={}; swapsLoaded=true; renderSoon(); });
+    sub(swapsRef, snap=>{ swaps=snap.val()||{}; swapsLoaded=true; cfgGot('swaps',1); renderSoon(); }, err=>{ swaps={}; swapsLoaded=true; cfgGot('swaps'); renderSoon(); });
   }
   async function migrateWrite(raw, force){
     if(!dbAvailable || migrating) return;
@@ -1672,10 +1704,14 @@
     const defaults=['Alex Kováč','Ema Horváthová','Jakub Tóth','Nina Vargová','Samuel Baláž'].map(n=>({name:n,code:randomCode()}));
     try{ const s=await employeesRef.once('value'); if(!s.exists()) await employeesRef.set(defaults); }catch(e){}
   }
+  // (2026-11-28b) z uloženej kópie sa nezapisuje (notLive): minimum/limit dňa (dayMinSave/dayLimitSave) dbAvailable nekontrolujú;
+  // zoznam z kópie je bez kódov – jeho zápis by kódy zmazal (volajúci kontrolujú dbAvailable, toto je poistka)
   async function writeDay(key, patch){
+    if(notLive()) return false;
     try{ await scheduleRef.child(key).update(patch); return true; }catch(e){ showToast('Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); return false; }
   }
   async function writeEmployees(list){
+    if(notLive()) return false;
     try{ await employeesRef.set(list); return true; }catch(e){ showToast('Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); return false; }
   }
 
@@ -1717,6 +1753,7 @@
     }catch(e){ return false; }
   }
   async function trySignUp(key){
+    if(offlineFromCache) return {ok:false, reason:liveWaitMsg()};   // (2026-11-28b) z uloženej kópie sa nezapisuje (nie „Najprv sa prihlás“)
     if(!myName||!dbAvailable) return {ok:false, reason:'Najprv sa prihlás.'};
     if(!manager && !feat('signup')) return {ok:false, reason:'Na smeny teraz zapisuje vedúci.'};
     if(key<todayKey()) return {ok:false, reason:'Tento deň už uplynul.'};
@@ -1768,6 +1805,7 @@
     $('multiBtn').textContent = multiMode ? '✕ Ukončiť výber' : (canSign ? '☑ Prihlásiť sa na viac dní' : '☑ Vybrať viac dní');
     $('multiBar').hidden = !multiMode;
     $('toastHost').style.bottom = multiMode ? '84px' : '20px';
+    $('offlineBanner').classList.toggle('multi', !!multiMode);   // (2026-11-28b, G5) tichý štítok sa pri výbere viac dní skryje (CSS)
     const n=multiSel.size, picking = multiMode && flexWant>0;
     $('multiGo').style.display = (picking || !canSign) ? 'none' : '';
     $('multiFlexGo').style.display = picking ? '' : 'none';
@@ -1790,6 +1828,7 @@
   }
   async function multiSignUp(){
     if(!myName||!multiSel.size) return;
+    if(notLive()) return;   // (2026-11-28b) výber ostane, o chvíľu sa dá potvrdiť
     const keys=Array.from(multiSel).sort();
     $('multiGo').disabled=true;
     let ok=0, failed=0;
@@ -1803,6 +1842,7 @@
   }
 
   async function leaveDay(key){
+    if(notLive()) return;   // (2026-11-28b)
     if(!myName||!dbAvailable) return;
     if(!manager && !feat('signup')){ showToast('Na smeny teraz zapisuje vedúci – ak nemôžeš, ozvi sa mu.'); return; }
     if(dayObj(key).closed){ showToast('Deň je už zavretý, odhlásiť ťa môže iba vedúci.'); return; }
@@ -1811,6 +1851,7 @@
     else showToast(dayObj(key).closed?'Deň je už zavretý, odhlásiť ťa môže iba vedúci.':'Nepodarilo sa uložiť, skús znova.');
   }
   async function setDayClosed(key, val){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     if(val){
       // pred zatvorením upozorní na problémy v tomto dni (kontrola plánu)
@@ -1826,24 +1867,28 @@
     if(ok){ showUndoToast(val?'Deň zavretý a uložený':'Prihlasovanie znovu otvorené', snap); logEvent(key, val?'Vedúci zavrel/a deň':'Vedúci znovu otvoril/a deň'); }
   }
   async function addEmployeeToDay(key, name){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable||!name) return;
     const snap=snapDays([key]);
     const ok=await mutateDay(key, day=>{ if(day.employees.includes(name)) return null; day.employees.push(name); return day; });
     if(ok){ showUndoToast(`${name} pridaný/á`, snap); logEvent(key, `Vedúci pridal/a ${name} na smenu`); }
   }
   async function removeEmployeeFromDay(key, name){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     const snap=snapDays([key]);
     const ok=await mutateDay(key, day=>{ day.employees=day.employees.filter(n=>n!==name); return day; });
     if(ok){ showUndoToast(`${name} odstránený/á zo smeny`, snap); logEvent(key, `Vedúci odstránil/a ${name} zo smeny`); }
   }
   async function saveNote(key, text){
+    if(notLive()) return;   // (2026-11-28b) z uloženej kópie nie – hláška namiesto ticha (text ostane v poli)
     if(!manager||!dbAvailable) return;
     text=(text||'').trim();
     // (2026-10-22) zmena poznámky už potvrdenia NEruší (potvrdzuje sa len vlastná smena)
     if(await writeDay(key,{note:text||null})){ showToast(text?'Poznámka uložená':'Poznámka odstránená'); logEvent(key, text?('Vedúci upravil/a poznámku: '+text.slice(0,120)):'Vedúci odstránil/a poznámku'); }
   }
   async function addReservation(key, title, note, staff){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     title=(title||'').trim(); if(!title){ message('msg','Zadaj názov rezervácie.'); return; }
     const n=Math.max(0, Math.min(50, parseInt(staff,10)||0));
@@ -1856,12 +1901,14 @@
     }
   }
   async function removeReservation(key, resId){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     const d=dayObj(key); const reservations=(d.reservations||[]).filter(r=>r.id!==resId);
     await writeDay(key,{reservations});
   }
 
   async function writeLimits(patch){
+    if(notLive()){ renderSettings(); return false; }   // (2026-11-28b) prepínač sa vráti, nič sa neuloží
     if(!manager||!dbAvailable) return false;
     try{ await settingsRef.update(patch); return true; }
     catch(e){ showToast('Nepodarilo sa uložiť nastavenie.'); renderSettings(); return false; }
@@ -1902,6 +1949,7 @@
     $('bulkFrom').value=iso(f); $('bulkTo').value=iso(t); updateBulkInfo();
   }
   async function bulkApply(mode){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     const targets=bulkTargets(mode);
     if(!targets.length){ showToast(mode==='close'?'Nie je čo zavrieť.':'Nie je čo znovu otvoriť.'); return; }
@@ -1917,6 +1965,7 @@
   }
 
   async function bulkOff(mode){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     const targets=bulkTargets(mode);
     if(!targets.length){ showToast(mode==='off'?'Nie je čo označiť.':'Nie je čo obnoviť.'); return; }
@@ -1972,6 +2021,7 @@
     ratingsAttached=false; ratings={};
   }
   async function setRating(name, color){
+    if(notLive()) return;   // (2026-11-28b, G3) z uloženej kópie hláška namiesto ticha
     if(!manager||!dbAvailable) return;
     try{ await ratingsRef.child(ratingKey(name)).set(color||null); }
     catch(e){ showToast('Nepodarilo sa uložiť hodnotenie (nastav nové pravidlá vo Firebase).', 4000); }
@@ -2033,6 +2083,7 @@
       : '<p class="sub">Zatiaľ žiadne záznamy.</p>';
   }
   async function clearHistory(){
+    if(notLive()) return;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable||!historyRef) return;
     if(!confirm('Naozaj vymazať celú históriu zmien? Túto akciu nemožno vrátiť.')) return;
     try{ await historyRef.remove(); showToast('História vymazaná'); }catch(e){ showToast('Nepodarilo sa vymazať (chýba oprávnenie).'); }
@@ -2055,6 +2106,7 @@
   }
   function detachTargets(){ try{ if(targetsRef) targetsRef.off(); }catch(e){} targetsAttached=false; targets={}; }
   async function setTarget(name, val){
+    if(notLive()) return;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable) return;
     const raw=String(val==null?'':val).trim();
     const ref=targetsRef.child(ratingKey(name));
@@ -2108,6 +2160,7 @@
   }
   // state: '' (zrušiť) | 'can' | 'cant' | 'want'; jeden výber na človeka a deň
   async function setAvail(key, state){
+    if(offlineFromCache) return {ok:false, reason:liveWaitMsg()};   // (2026-11-28b) z uloženej kópie sa nezapisuje
     if(!myName||!dbAvailable) return {ok:false, reason:'Najprv sa prihlás.'};
     if(key<todayKey()) return {ok:false, reason:'Tento deň už uplynul.'};
     const d=dayObj(key);
@@ -2144,6 +2197,7 @@
   async function cantDay(key, val){ return markDay(key, val ? 'cant' : ''); }
   async function multiMark(state){
     if(!myName||!multiSel.size) return;
+    if(notLive()) return;   // (2026-11-28b) výber ostane
     const keys=Array.from(multiSel).sort();
     ['multiCant','multiOk','multiWant'].forEach(id=>{ $(id).disabled=true; });
     let ok=0, failed=0;
@@ -2157,6 +2211,7 @@
 
   // ---------- minimum ľudí ----------
   async function writeMin(patch){
+    if(notLive()){ renderSettings(); return false; }   // (2026-11-28b) prepínač sa vráti, nič sa neuloží
     if(!manager||!dbAvailable) return false;
     try{ await minRef.update(patch); return true; }
     catch(e){ showToast('Nepodarilo sa uložiť nastavenie.'); renderSettings(); return false; }
@@ -2200,6 +2255,7 @@
 
   // ---------- deň bez prevádzky ----------
   async function setDayOff(key, val){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     const n=(dayObj(key).employees||[]).length;
     if(val && n && !confirm(`Na tento deň je prihlásených ${n} ${plural(n,'človek','ľudia','ľudí')}. Označením „bez prevádzky“ sa odstránia. Pokračovať?`)) return;
@@ -2302,6 +2358,7 @@
   }
   function openRecModal(){
     if(!myName) return;
+    if(notLive()) return;   // (2026-11-28b) zaškrtnutia z uloženej kópie by po uložení prepísali novšie „pravidelne“ (okno sa samo neprekresľuje)
     const r=recFor(myName)||{};
     const cant=recDays(r), can=canDaysOf(r);
     $('recDays').innerHTML=DOW_ORDER.map(dow=>`<label class="check"><input type="checkbox" id="rec_${dow}"${cant.includes(dow)?' checked':''}> ${DOW_LABEL[dow]}</label>`).join('');
@@ -2339,6 +2396,7 @@
   }
   // rýchle „stále môžem v [utorky]“ priamo z okna dňa
   async function setAlwaysCan(key, val){
+    if(notLive()) return;   // (2026-11-28b) dokument sa skladá z „pravidelne“ v pamäti – z kópie by prepísal novší
     if(!myName||!dbAvailable) return;
     const dow=new Date(key+'T12:00').getDay();
     const r=recFor(myName)||{};
@@ -2438,6 +2496,7 @@
     return `🙋 ChillPoint – hľadá sa náhrada\n${x.from} nemôže prísť na smenu ${dayTitle(x.day)}${x.note?` (${x.note})`:''}.\nVie ju niekto zobrať? Prihlás sa v aplikácii${url?': '+url:'.'}`;
   }
   async function requestSub(date){
+    if(notLive()) return false;   // (2026-11-28b) výmeny z uloženej kópie nie (stav žiadostí môže byť starý)
     if(!myName||!dbAvailable||!feat('swaps')) return false;
     const d=dayObj(date);
     if(!d.closed || d.off || !(d.employees||[]).includes(myName) || date<todayKey()){ showToast('Náhradu môžeš hľadať iba na svoju zavretú smenu.', 3500); return false; }
@@ -2457,6 +2516,7 @@
   }
   // prvý, kto klikne, smenu získa (transakcia); vedúci to ešte schváli
   async function takeSub(id){
+    if(notLive()) return false;   // (2026-11-28b)
     const x=swaps[id];
     if(!myName||!dbAvailable) return false;
     if(!subValid(x)){ showToast('Táto žiadosť už nie je aktuálna.'); return false; }
@@ -2484,7 +2544,8 @@
     }
   }
   function pruneSwaps(all){
-    if(swapsPruned || !manager || !all.length || !swapsRef || !clockOk()) return;
+    // (2026-11-28b) nič nemazať podľa uloženej kópie: až keď je všetko živé (offlineFromCache) a výmeny prišli z databázy (swapsLoaded)
+    if(swapsPruned || offlineFromCache || !swapsLoaded || !manager || !all.length || !swapsRef || !clockOk()) return;
     swapsPruned=true;
     all.filter(x=>(['approved','declined','declined_peer','cancelled'].includes(x.status) && x.ts && Date.now()-x.ts>30*86400000) || (x.status==='open' && x.day && x.day<todayKey()))
        .forEach(x=>{ try{ swapsRef.child(x.id).remove(); }catch(e){} });
@@ -2536,6 +2597,7 @@
   }
   function openSwapModal(date){
     if(!myName) return;
+    if(notLive()) return;   // (2026-11-28b) formulár by sa vypĺňal zbytočne
     swapDate=date;
     const emps=dayObj(date).employees||[];
     $('swapInfo').textContent=`Smena ${fmtDay(date)}`;
@@ -2554,6 +2616,7 @@
     $('swapDayChoice').innerHTML=opts;
   }
   async function sendSwap(){
+    if(notLive()) return;   // (2026-11-28b)
     if(!myName||!swapDate||!dbAvailable) return;
     const to=$('swapTo').value, toDay=$('swapDayChoice').value;
     if(!to){ showToast('Vyber kolegu.'); return; }
@@ -2572,6 +2635,7 @@
     }catch(e){ showToast('Nepodarilo sa odoslať žiadosť (nastav nové pravidlá vo Firebase).', 4000); }
   }
   async function swapRespond(id, accept){
+    if(notLive()) return;   // (2026-11-28b) dbAvailable tu nie je – podľa starého stavu z kópie by prepísal novší (napr. zrušenú žiadosť)
     const x=swaps[id];
     if(!x || x.to!==myName || x.status!=='pending_peer') return;
     if(accept){
@@ -2588,6 +2652,7 @@
     }catch(e){ showToast('Nepodarilo sa uložiť.'); }
   }
   async function swapCancel(id){
+    if(notLive()) return;   // (2026-11-28b) dbAvailable tu nie je – zrušenie podľa kópie by prepísalo napr. už schválenú výmenu
     const x=swaps[id];
     if(!x || x.from!==myName || !(x.status==='open'||x.status==='pending_peer'||x.status==='pending_manager')) return;
     try{ await swapsRef.child(id).update({status:'cancelled'}); seenTouchSwap(id,'cancelled'); showToast('Žiadosť zrušená'); logEvent(x.day, `${myName} zrušil/a žiadosť o výmenu`, myName); }
@@ -2596,6 +2661,7 @@
   // (2026-11-15) vedúci zruší „hľadá náhradu“ (napr. sa to vyriešilo inak): zamestnanec ostáva na smene, kolegom žiadosť zmizne.
   // Transakcia – keď ju medzitým niekto zobral, nezruší sa (je potom vyššie na schválenie). mgr:true = zrušil vedúci (texty správ).
   async function mgrCancelSub(id){
+    if(notLive()) return;   // (2026-11-28b)
     const x=swaps[id];
     if(!manager||!dbAvailable||!x||x.status!=='open') return;
     if(!confirm(`Zrušiť hľadanie náhrady?\n${x.from} – smena ${fmtDay(x.day)}\n\n${x.from} ostáva na smene, kolegom žiadosť zmizne.`)) return;
@@ -2607,6 +2673,7 @@
     }catch(e){ showToast('Nepodarilo sa uložiť.'); }
   }
   async function approveSwap(id){
+    if(notLive()) return;   // (2026-11-28b)
     const x=swaps[id];
     if(!manager||!dbAvailable||!x||x.status!=='pending_manager') return;
     const X=x.day, Y=x.toDay||'';
@@ -2630,6 +2697,7 @@
     }catch(e){ showToast('Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); }
   }
   async function rejectSwap(id){
+    if(notLive()) return;   // (2026-11-28b)
     const x=swaps[id];
     if(!manager||!dbAvailable||!x||x.status!=='pending_manager') return;
     try{ await swapsRef.child(id).update({status:'declined'}); showToast('Výmena zamietnutá'); logEvent(x.day, `Vedúci zamietol/a výmenu: ${x.from} → ${x.to}`); }
@@ -2756,11 +2824,13 @@
     box.innerHTML=html;
     const on=(id,fn)=>{ const el=$(id); if(el) el.onclick=fn; };
     const inp=$('sugN'); if(inp) inp.addEventListener('input',()=>{ sugState.n=parseInt(inp.value,10)||0; });
-    on('sugBtn',()=>{ const nn=Math.max(1,Math.min(100,parseInt($('sugN').value,10)||defN)); sugState.n=nn; sugState.res=suggestLineup(selected,nn); renderSug(); });
+    on('sugBtn',()=>{ if(notLive()) return;   // (2026-11-28b) návrh nie z uloženej kópie (po živých dátach by ho šlo použiť so starým stavom)
+      const nn=Math.max(1,Math.min(100,parseInt($('sugN').value,10)||defN)); sugState.n=nn; sugState.res=suggestLineup(selected,nn); renderSug(); });
     on('sugApply',()=>applySuggestion(false));
     on('sugApplyClose',()=>applySuggestion(true));
   }
   async function applySuggestion(closeAfter){
+    if(notLive()) return;   // (2026-11-28b)
     const r=sugState.res;
     if(!manager||!dbAvailable||!r||r.key!==selected) return;
     const names=r.keep.map(q=>q.name).concat(r.add.map(q=>q.name));
@@ -2811,6 +2881,7 @@
     return '';
   }
   async function restoreBackup(obj){
+    if(notLive()) return;   // (2026-11-28b) záloha „pred obnovou“ by bola z kópie (bez kódov a hodnotení)
     if(!manager||!dbAvailable) return;
     const err=validateBackup(obj);
     if(err){ showToast(err, 4000); return; }
@@ -2995,6 +3066,7 @@
   }
   // mode: 'auto' | 'days' | 'notice'; bez zadania sa vyberie „auto“, ak niekde chýbajú ľudia, inak „days“
   function openCall(mode, dates){
+    if(notLive()) return;   // (2026-11-28b) výzva sa nepripravuje z uloženej kópie (text sa sám neprepočíta – odišiel by starý stav)
     callRange='next14';
     callDays=(Array.isArray(dates)?dates:[]).filter(k=>k>=todayKey()).sort();
     callMode = mode || (callEntries('next14').length ? 'auto' : 'days');
@@ -3037,6 +3109,7 @@
     document.querySelectorAll('#availTable [data-avn]').forEach(x=>x.onclick=()=>toggleAvail(x.dataset.avn, x.dataset.avd));
   }
   async function toggleAvail(name, key){
+    if(notLive()) return;   // (2026-11-28b, G3) tabuľka dostupnosti sa dá otvoriť aj nad kópiou
     if(!manager||!dbAvailable) return;
     if(key<todayKey()) return;
     const d=dayObj(key);
@@ -3219,10 +3292,12 @@
   function toggleBatchDay(i){ const r=batchRes[i]; if(!r) return; r.include=!r.include; renderBatch(); }
   function doBatchRun(){
     if(!manager) return;
+    if(notLive()) return;   // (2026-11-28b) návrh na obdobie nie z uloženej kópie
     const n=Math.max(0, Math.min(100, parseInt($('batchN').value,10)||0));
     batchRes=runBatch(batchRange, n); batchRan=true; renderBatch();
   }
   async function applyBatch(){
+    if(notLive()) return;   // (2026-11-28b)
     if(!manager||!dbAvailable) return;
     const items=batchRes.filter(r=>r.include && !r.skip).map(r=>({ key:r.key, names:r.people.filter(p=>p.on).map(p=>p.name) })).filter(x=>x.names.length);
     if(!items.length){ showToast('Nie je čo použiť.'); return; }
@@ -3314,7 +3389,8 @@
   }
   function renderNews(){
     const sec=$('newsSection');
-    if(!myName || manager || !swapsLoaded){ sec.style.display='none'; return; }
+    // (2026-11-28b) z uloženej kópie nie: falošné novinky a cp_seen_ by sa uložil zo starého stavu
+    if(!myName || manager || !swapsLoaded || offlineFromCache){ sec.style.display='none'; return; }
     const seen=loadSeen();
     if(!seen){ saveSeen(); sec.style.display='none'; return; }     // prvá návšteva: nič sa nehlási, iba sa zapamätá stav
     const items=computeNews(seen);
@@ -3579,6 +3655,7 @@
   // (2026-10-25) zamestnanci sa zakliknú Môžem/Nemôžem/Chcem aj na zavretý deň (vedúci vidí, kto by ešte mohol)
   function availClosedOn(){ return featCfg.avail!==false && featCfg.availClosed!==false; }
   async function setFeature(id, on){
+    if(notLive()){ const el=$('feat_'+id); if(el) el.checked=feat(id); return; }   // (2026-11-28b) prepínač sa vráti (aj keď má fokus), nič sa neuloží
     if(!manager||!dbAvailable) return;
     const f=FEATURES.find(x=>x.id===id); if(!f) return;
     try{
@@ -3613,6 +3690,7 @@
     $('pnoteModal').classList.add('open');
   }
   async function savePNote(){
+    if(notLive()) return;   // (2026-11-28b, G3) napísaný text ostane v okne
     if(!manager||!dbAvailable||!pnoteFor) return;
     const text=String($('pnoteText').value||'').trim().slice(0,400);
     const ref=pnotesRef.child(ratingKey(pnoteFor));
@@ -3622,7 +3700,7 @@
       showToast(text ? 'Poznámka uložená' : 'Poznámka zmazaná');
     }catch(e){ showToast('Nepodarilo sa uložiť poznámku (nastav nové pravidlá vo Firebase).', 4000); }
   }
-  async function deletePNote(){ $('pnoteText').value=''; await savePNote(); }
+  async function deletePNote(){ if(notLive()) return; $('pnoteText').value=''; await savePNote(); }   // (2026-11-28b, G3) text sa pri hláške nevymaže
 
   // ---------- rozpis jedného človeka ----------
   function personMonthInfo(offset){
@@ -3830,6 +3908,7 @@
   }
   // zamestnanec potvrdzuje seba, vedúci môže aj niekoho iného (napr. potvrdil telefonicky)
   async function setConfirm(key, val, name){
+    if(notLive()) return false;   // (2026-11-28b)
     name = name || myName;
     if(!name||!dbAvailable) return false;
     if(!feat('confirm')){ showToast('Potvrdzovanie účasti je vypnuté (Nastavenia → funkcie).', 3500); return false; }
@@ -3850,6 +3929,7 @@
   // text začína "⚠ NESEDÍ:"). Vedúci to vidí pri mene, kým to človek nepotvrdí.
   const MISMATCH='⚠ NESEDÍ: ';
   async function reportMismatch(key){
+    if(notLive()) return;   // (2026-11-28b)
     if(!myName||!dbAvailable) return;
     const v=prompt(`Čo ti nesedí na smene ${fmtDay(key)}? (vedúci to uvidí pri tvojom mene)`, '');
     if(v===null) return;
@@ -3863,7 +3943,8 @@
     return l ? String(l.x).slice(MISMATCH.length) : '';
   }
   function myPendingConfirms(){
-    if(!myName || manager || !featLoaded || !feat('confirm')) return [];
+    // (2026-11-28b) pri uloženej kópii podľa uložených funkcií (cachePend 'features'), inak by sekcia preblikla; pripomienka čaká na živé
+    if(!myName || manager || !(featLoaded || cachePend.has('features')) || !feat('confirm')) return [];
     const tk=todayKey();
     return Object.keys(schedule.days||{}).sort().filter(k=>{
       if(k<tk) return false; const d=schedule.days[k]||{};
@@ -3880,11 +3961,11 @@
     $('confirmList').innerHTML=list.map(k=>`<div class="swap-item"><div class="swap-text">Na smene <b>${esc(fmtDay(k))}</b>. Prídeš?<br><span>Vedúci deň zavrel, potvrď, že prídeš.</span></div><div class="swap-btns"><button class="primary small" data-cf="${k}">✓ Potvrdzujem</button></div></div>`).join('');
     document.querySelectorAll('#confirmList [data-cf]').forEach(x=>x.onclick=()=>setConfirm(x.dataset.cf,true));
   }
-  async function confirmAllMine(){ for(const k of myPendingConfirms()) await setConfirm(k,true); }
+  async function confirmAllMine(){ if(notLive()) return; for(const k of myPendingConfirms()) await setConfirm(k,true); }   // (2026-11-28b) jedna hláška
 
   // Pripomienka: kto má nepotvrdenú účasť, tomu sa pri otvorení appky ukáže výrazné okno (nie len sekcia, ktorú
   // ľahko prehliadne). "Neskôr" ho odloží na 3 hodiny (na tomto zariadení); smena DNES/ZAJTRA je zvýraznená.
-  let cfRemindShown=false;
+  let cfRemindShown=false, cfRemindT=null;   // cfRemindT (2026-11-28b): čakajúci ďalší pokus, kým je otvorené iné okno
   const CF_SNOOZE_MS=3*3600e3;
   const cfSnoozeKey=()=>'cfRemindSnooze:'+myName;
   function cfSnoozed(){ try{ return Date.now() < Number(localStorage.getItem(cfSnoozeKey())||0); }catch(e){ return false; } }
@@ -3898,10 +3979,13 @@
     $('cfRemindAll').textContent = list.length>1 ? `✓ Potvrdzujem všetky (${list.length})` : '✓ Potvrdzujem';
   }
   function maybeRemindConfirm(){
-    if(cfRemindShown || !scheduleLoaded || !employeesLoaded || !featLoaded) return;
+    // (2026-11-28b) nie z uloženej kópie – vyskočí, až keď sú dáta živé
+    if(cfRemindShown || offlineFromCache || !scheduleLoaded || !employeesLoaded || !featLoaded) return;
     const list=myPendingConfirms();
     if(!list.length || cfSnoozed()) return;
-    if(document.querySelector('.modal.open')) return;   // nevyskakovať cez iné otvorené okno - skúsi sa pri ďalšom prekreslení
+    // nevyskakovať cez iné otvorené okno; (2026-11-28b) skúsi sa znova o 2 s (najviac jeden čakajúci pokus), nie až pri ďalšej zmene dát –
+    // okno dňa sa dá otvoriť už nad uloženou kópiou, takže pri príchode živých dát býva otvorené a po jeho zatvorení sa nič neprekreslí
+    if(document.querySelector('.modal.open')){ if(!cfRemindT) cfRemindT=setTimeout(()=>{ cfRemindT=null; maybeRemindConfirm(); }, 2000); return; }
     cfRemindShown=true;
     renderCfRemindList();
     $('cfRemindModal').classList.add('open');
@@ -3930,6 +4014,7 @@
     document.querySelectorAll('#noticeList [data-nack]').forEach(x=>x.onclick=()=>ackNotice(x.dataset.nack));
   }
   async function ackNotice(id){
+    if(notLive()) return false;   // (2026-11-28b)
     if(!myName||!dbAvailable||!notices[id]) return false;
     try{ await noticeAcksRef.child(id).child(ratingKey(myName)).set(serverTs()); showToast('Označené ako prečítané ✓'); return true; }
     catch(e){ showToast('Nepodarilo sa uložiť (nastav nové pravidlá vo Firebase).', 4000); return false; }
@@ -3952,6 +4037,7 @@
     document.querySelectorAll('#noticeAdminList [data-ndel]').forEach(x=>x.onclick=()=>deleteNotice(x.dataset.ndel));
   }
   async function postNotice(){
+    if(notLive()) return false;   // (2026-11-28b, G3) napísaný oznam ostane
     if(!manager||!dbAvailable) return false;
     const text=String($('noticeText').value||'').trim(), until=String($('noticeUntil').value||'').trim();
     if(!text){ showToast('Napíš text oznamu.'); return false; }
@@ -3968,6 +4054,7 @@
     }catch(e){ showToast('Nepodarilo sa zverejniť (nastav nové pravidlá vo Firebase).', 4000); return false; }
   }
   async function deleteNotice(id){
+    if(notLive()) return false;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable||!notices[id]) return false;
     if(!confirm('Zmazať tento oznam?')) return false;
     try{ await noticesRef.child(id).remove(); await noticeAcksRef.child(id).remove(); showToast('Oznam zmazaný'); logEvent('', 'Vedúci zmazal/a oznam'); return true; }
@@ -3992,6 +4079,7 @@
   }
   const ckWho=()=>manager ? 'Vedúci' : myName;
   async function tickItem(key, type, text, val){
+    if(notLive()){ renderCk(key); return false; }   // (2026-11-28b) z uloženej kópie sa neuloží – políčko sa hneď vráti (inak by neskôr samo zmizlo)
     if(!canCheck(key)||!dbAvailable) return false;
     if(!ckItems(type).includes(text)) return false;
     try{
@@ -4001,6 +4089,7 @@
     }catch(e){ showToast('Nepodarilo sa uložiť (nastav nové pravidlá vo Firebase).', 4000); return false; }
   }
   async function addLog(key, kind, text){
+    if(notLive()) return false;   // (2026-11-28b) aj „🧾 Vzal/a som si“ a „✨ navyše“ – napísaný text ostane, o chvíľu sa dá pridať
     if(!canCheck(key)||!dbAvailable) return false;
     text=String(text||'').trim().slice(0,400);
     if(!text){ showToast('Napíš, čo sa stalo.'); return false; }
@@ -4014,11 +4103,13 @@
     }catch(e){ showToast('Nepodarilo sa uložiť (nastav nové pravidlá vo Firebase).', 4000); return false; }
   }
   async function resolveLog(key, id, val){
+    if(notLive()) return false;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable) return false;
     try{ const ref=scheduleRef.child(key).child('dl').child(id).child('r'); if(val) await ref.set(true); else await ref.remove(); return true; }
     catch(e){ showToast('Nepodarilo sa uložiť.'); return false; }
   }
   async function deleteLog(key, id){
+    if(notLive()) return false;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable) return false;
     if(!confirm('Zmazať tento záznam?')) return false;
     try{ await scheduleRef.child(key).child('dl').child(id).remove(); return true; }catch(e){ showToast('Nepodarilo sa zmazať.'); return false; }
@@ -4134,6 +4225,7 @@
   }
   // vedúci zapíše záznam zo smeny (dl) ZA konkrétneho zamestnanca - n = meno zamestnanca, nie "Vedúci"
   async function addLogFor(key, name, kind, text){
+    if(notLive()) return false;   // (2026-11-28b) napísaný text ostane
     if(!manager||!dbAvailable) return false;
     text=String(text||'').trim().slice(0,400);
     if(!name){ showToast('Vyber zamestnanca.'); return false; }
@@ -4301,7 +4393,8 @@
   let boardPruned=false;
   // vybavené položky z nástenky staršie ako 7 dní sa potichu zmažú (mazanie smie len vedúci, preto len tu)
   function pruneBoard(){
-    if(boardPruned || !manager || !dbAvailable || !clockOk()) return;
+    // (2026-11-28b) kým je na obrazovke uložená kópia, nič nemazať (keď skončí, liveGot ho spustí znova)
+    if(boardPruned || offlineFromCache || !manager || !dbAvailable || !clockOk()) return;
     boardPruned=true;
     const limit=Date.now()-7*86400000, patch={};
     boardList().forEach(b=>{ if(b.done && b.doneAt && b.doneAt<limit) patch[b.id]=null; });
@@ -4420,6 +4513,7 @@
   }
   function todoOpenCount(){ return todoList().filter(t=>todoCanToggle(t) && !todoEffectiveDone(t)).length; }
   async function addTodo(){
+    if(notLive()) return;   // (2026-11-28b, G3) napísaná úloha ostane
     if(!manager||!dbAvailable) return;
     const text=($('todoText').value||'').trim().slice(0,200);
     if(!text){ showToast('Napíš úlohu.'); return; }
@@ -4441,11 +4535,14 @@
     }catch(e){ showToast('Nepodarilo sa uložiť.'); }
   }
   async function deleteTodo(id){
+    if(notLive()) return;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable) return;
     if(!confirm('Zmazať túto úlohu?')) return;
     try{ await todosRef.child(id).remove(); }catch(e){ showToast('Nepodarilo sa zmazať.'); }
   }
   async function setTodoDone(id, val){
+    // (2026-11-28b) z uloženej kópie sa neuloží – zaškrtnutie sa hneď vráti (okno Úlohy aj „Na tento deň“ v okne dňa)
+    if(notLive()){ if($('todoModal').classList.contains('open')) renderTodo(); if(selected && $('shiftModal').classList.contains('open')) renderDayWork(selected); return false; }
     const t=todos[id]; if(!t||!dbAvailable) return;
     if(!todoCanToggle(t)) return;   // vedúci, priradený človek, alebo ktokoľvek na smene v deň úlohy
     const base={ done: !!val, doneAt: val ? serverTs() : null };
@@ -4458,6 +4555,7 @@
   // náhodne premieša priradenie medzi zamestnancami (pre istotu, keď vedúci nechce vyberať ručne) - týka sa
   // len aktuálne otvorených úloh, hotové (aj tie tento týždeň hotové opakujúce sa) nechá tak
   async function shuffleTodos(){
+    if(notLive()) return;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable) return;
     const names=(employees.list||[]).map(e=>e.name);
     if(!names.length) return showToast('Najprv pridaj zamestnancov.');
@@ -4573,7 +4671,8 @@
     document.querySelectorAll('#todoList [data-todo]').forEach(x=>x.onchange=()=>setTodoDone(x.dataset.todo, x.checked));
     document.querySelectorAll('#todoList [data-tdel]').forEach(x=>x.onclick=()=>deleteTodo(x.dataset.tdel));
     document.querySelectorAll('#todoList [data-troll]').forEach(x=>{
-      x.onchange=async()=>{ if(!manager||!dbAvailable) return; const v=x.value;
+      x.onchange=async()=>{ if(notLive()){ renderTodo(); return; }   // (2026-11-28b, G3) výber sa hneď vráti (inak by sa neskôr sám potichu vrátil)
+        if(!manager||!dbAvailable) return; const v=x.value;
         try{ await todosRef.child(x.dataset.troll).update({ roll: v==='' ? null : Number(v) }); showToast('Uložené ✓'); }
         catch(e){ showToast('Nepodarilo sa uložiť.'); renderTodo(); } };
     });
@@ -4603,10 +4702,32 @@
   }
 
   // ---------- zobrazenie bez internetu: naposledy uložený kalendár iba na čítanie ----------
-  const CACHE_KEY='cp_cache_v1';
+  // ⚡ (2026-11-28b) kópia sa ukáže aj pri bežnom otvorení hneď (bootFromCache) a o chvíľu ju nahradia živé dáta. Kým je na obrazovke
+  // niečo z kópie (cachePend), platí stav z kópie: offlineFromCache, zápisy zablokované (dbAvailable=false), žiadne upratovanie ani novinky.
+  // Formát v:2 = v:1 (t, days, names) + cfg (malé nastavenia, ktoré render číta – rovnaký prvý obraz); staršia verzia číta len days/names.
+  // NIKDY sa neukladajú kódy zamestnancov, hodnotenia, história, ciele, súkromné poznámky (len pre vedúceho), cenník ani nástenka.
+  const CACHE_KEY='cp_cache_v1', CACHE_MAX_AGE=7*86400e3;
+  const LIVE_WAIT='Ešte sa načítavajú aktuálne údaje – skús o chvíľu.', LOGIN_WAIT='Ešte sa načítava zoznam, skús o chvíľu.';
+  const CFG_GET={ limits:()=>limitCfg, min:()=>minCfg, weekdays:()=>weekCfg, periods:()=>periods, features:()=>featCfg, checklists:()=>checkCfg,
+    recurring:()=>recurring, swaps:()=>swaps, flex:()=>flex, notices:()=>notices, noticeAcks:()=>noticeAcks, weekwant:()=>weekWant, todos:()=>todos };
+  // obnovenie z kópie – rovnaké úpravy ako v odberoch (startData); CFG_SET[k]({}) = predvolená hodnota
+  const CFG_SET={
+    limits:v=>{ limitCfg={ enabled: v.enabled===true, defaultLimit: Number(v.defaultLimit)||0 }; },
+    min:v=>{ minCfg={ enabled: v.enabled===true, people: Number(v.people)||0 }; },
+    weekdays:v=>{ weekCfg={ summerFrom:Number(v.summerFrom)||5, summerTo:Number(v.summerTo)||9, summer:v.summer||{}, winter:v.winter||{} }; },
+    periods:v=>{ periods=(Array.isArray(v)?v:Object.values(v||{})).filter(x=>x && x.from && x.to); },
+    features:v=>{ featCfg=v; },
+    checklists:v=>{ const arr=x=>(Array.isArray(x)?x:Object.values(x||{})).filter(t=>typeof t==='string' && t.trim()); checkCfg={ open:arr(v.open), close:arr(v.close) }; },
+    recurring:v=>{ recurring=v; }, swaps:v=>{ swaps=v; }, flex:v=>{ flex=v; }, notices:v=>{ notices=v; }, noticeAcks:v=>{ noticeAcks=v; },
+    weekwant:v=>{ weekWant=v; }, todos:v=>{ todos=v; }
+  };
+  function dropCache(){ try{ localStorage.removeItem(CACHE_KEY); }catch(e){} }
   function saveCacheNow(){
-    if(offlineFromCache || !scheduleLoaded || !employeesLoaded) return;
-    try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ t:Date.now(), days:schedule.days||{}, names:(employees.list||[]).map(e=>e.name) })); }catch(e){}
+    // (2026-11-28b) len zo živých dát: nie z kópie, nie po chybe odberu rozvrhu/zamestnancov; z nastavení len uzly, ktoré prišli živé
+    if(offlineFromCache || !liveSched || !liveEmp || liveErr || !scheduleLoaded || !employeesLoaded) return;
+    const cfg={}; Object.keys(CFG_GET).forEach(k=>{ if(liveCfg.get(k)===true) cfg[k]=CFG_GET[k](); });
+    try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ v:2, t:Date.now(), days:schedule.days||{}, names:(employees.list||[]).map(e=>e.name), cfg })); }
+    catch(e){ dropCache(); }   // (2026-11-28b) plná kvóta: radšej žiadna kópia ako stará
   }
   function saveCacheSoon(){ if(cacheTimer) return; cacheTimer=setTimeout(()=>{ cacheTimer=null; saveCacheNow(); }, 3000); }
   function readCache(){
@@ -4614,20 +4735,107 @@
     return null;
   }
   // do pamäte sa nedávajú kódy zamestnancov, iba mená
-  function loadFromCache(){
-    const c=readCache(); if(!c) return false;
-    schedule={ days:c.days }; employees={ list:c.names.filter(n=>typeof n==='string').map(name=>({ name, code:'' })) };
-    scheduleLoaded=true; employeesLoaded=true; offlineFromCache=true; cacheTime=c.t||0;
+  // (2026-11-28b) z kópie len to, čo ešte neprišlo živé (aj nastavenia v:2); zápisy sa zablokujú, kým to všetko nenahradia živé dáta (liveGot)
+  function applyCache(c){
+    if(!liveSched){ const raw=c.days; schedule={ days: needsMigration(raw) ? migrateDays(raw) : raw }; cachePend.add('schedule'); }
+    if(!liveEmp){ employees={ list:c.names.filter(n=>typeof n==='string').map(name=>({ name, code:'' })) }; cachePend.add('employees'); }
+    const g=(c.v===2 && c.cfg && typeof c.cfg==='object') ? c.cfg : {};
+    Object.keys(CFG_SET).forEach(k=>{
+      const v=g[k];
+      if(liveCfg.has(k) || !(k==='periods' ? Array.isArray(v) : (v && typeof v==='object' && !Array.isArray(v)))) return;
+      CFG_SET[k](v); cachePend.add(k);
+    });
+    if(!cachePend.size) return false;
+    scheduleLoaded=true; employeesLoaded=true; offlineFromCache=true; cacheTime=c.t||0; dbAvailable=false;
+    clearTimeout(cacheSlowT); cacheSlow=false;
+    cacheSlowT=setTimeout(()=>{ if(offlineFromCache){ cacheSlow=true; renderOfflineBanner(); } }, 1200);   // tichý text, ak živé dáta meškajú
     return true;
   }
+  function loadFromCache(){
+    const c=readCache(); if(!c) return false;
+    return applyCache(c);
+  }
+  // ⚡ (2026-11-28b) okamžité zobrazenie pri otvorení: volá ho onAuthStateChanged (prihlásený účet → rola je známa naisto) až po startData(),
+  // keď sú odbery odoslané. Len raz, len kým neprišli živé dáta a len kópia do ~7 dní. Kreslí sa v ďalšej úlohe (setTimeout 0), aby
+  // nezdržalo štart siete. Pri akejkoľvek chybe sa kópia zahodí a čaká sa na živé dáta ako doteraz (bootFailed).
+  function bootFromCache(){
+    if(bootDone) return; bootDone=true;
+    setTimeout(()=>{
+      if(liveSched || liveEmp || (scheduleLoaded && employeesLoaded) || !dataSubs.length) return;
+      try{
+        // (2026-11-28b) len kópia v:2 s nastaveniami (cfg): v:1 zo staršej verzie by sa vykreslila s predvolenými funkciami a limitmi
+        // a po živých dátach raz preblikla – v:1 ostáva len pre zobrazenie bez internetu (goOffline → loadFromCache)
+        const c=readCache();
+        if(c && c.v===2 && c.cfg && typeof c.cfg==='object' && Date.now()-(c.t||0)<=CACHE_MAX_AGE && applyCache(c)) renderAll();
+      }catch(e){ bootFailed(); }
+    }, 0);
+  }
+  // kópia sa nedala použiť: zmazať ju a v pamäti späť bez dát; ak už bola na obrazovke, zápisy ostanú zablokované, kým prídu živé dáta
+  // (2026-11-28b) potom stránku načítať znova už bez kópie, aby na obrazovke neostal napoly vykreslený stav z nej. Slučka nehrozí: po
+  // reloade kópia nie je, bootFromCache nemá čo vykresliť. Ak by ju úložisko nezmazalo (ostala by), reload sa nerobí a čaká sa na živé dáta.
+  function bootFailed(){
+    dropCache();
+    cachePend.forEach(k=>{ if(CFG_SET[k]) CFG_SET[k]({}); });
+    if(!liveSched){ schedule={ days:{} }; scheduleLoaded=false; }
+    if(!liveEmp){ employees={ list:[] }; employeesLoaded=false; }
+    if(!offlineFromCache) cachePend.clear();
+    let gone=true; try{ gone=localStorage.getItem(CACHE_KEY)===null; }catch(e){}   // bez prístupu k úložisku sa kópia ani nenačíta
+    if(gone){
+      // (2026-11-28b, G6) odkaz z úvodu do nastavení (#nastavenia/<časť>), ktorý už onAuthStateChanged zmazal z adresy, vrátiť – po reloade sa otvoria
+      if(secLink && !location.hash){ try{ window.history.replaceState(null,'',location.pathname+secLink); }catch(e){} }
+      location.reload();
+    }
+  }
+  // z odberu prišli živé dáta uzla k (alebo chyba): keď už na obrazovke nič nie je z kópie, stav z kópie končí – zápisy sa uvoľnia
+  // (nie offline a nie po chybe odberu rozvrhu/zamestnancov, ako doteraz) a dobehne odložené (migrácia, prvé zamestnanci, nástenka, kópia)
+  function liveGot(k){
+    if(!cachePend.delete(k) || cachePend.size || !offlineFromCache) return;
+    offlineFromCache=false; clearTimeout(cacheSlowT); cacheSlow=false;
+    if(!offlineMode && !liveErr) dbAvailable=dbReady;
+    // (2026-11-28b, G4) prihlásenie kódom počas kópie (hláška LOGIN_WAIT): ak meno a kód vo formulári stále sedia, pokus sa raz zopakuje
+    // bežnou cestou (úspech, alebo chyba s počítaním pokusov ako doteraz) – nižšie, keď je všetko živé; inak sa kód z políčka vymaže
+    // (na zdieľanom tablete nesmie ostať pre ďalšieho človeka). Zapamätaný pokus sa vždy vynuluje.
+    const pl=pendingLogin; pendingLogin=null; let relogin=false;
+    if(heroErrMsg===LOGIN_WAIT){
+      heroErrMsg='';
+      const ne=$('employee'), ce=$('codeInput');
+      relogin=!!(pl && !myName && !manager && ne && ce && ne.value===pl.name && ce.value===pl.code);
+      if(!relogin && ce) ce.value='';
+    }
+    // (2026-11-28b) návrh zostavy (na deň aj na obdobie) z uloženej kópie sa nesmie dať použiť so živými dátami – zahodiť a prekresliť
+    sugState.res=null; batchRes=[]; batchRan=false;
+    if(selected && $('shiftModal').classList.contains('open')) renderSug();
+    if($('batchModal').classList.contains('open')) renderBatch();
+    if(latestRaw) migrateWrite(latestRaw);
+    if(employeesLoaded && !employees.list.length) seedEmployees();
+    if(Object.keys(board||{}).length) pruneBoard();
+    if(relogin){ try{ doEmployeeLogin(pl.name, pl.code); }catch(e){} }   // chyba prihlásenia nesmie zastaviť koniec stavu z kópie
+    saveCacheSoon(); renderSoon();
+  }
+  // uzol nastavení z odberu (ok = živé dáta; pri chybe hodnota z kópie neostane – platí predvolená ako bez kópie)
+  function cfgGot(k, ok){
+    if(!ok && cachePend.has(k)) CFG_SET[k]({});
+    liveCfg.set(k, !!ok);
+    if(ok) saveCacheSoon();
+    liveGot(k);
+  }
+  // (2026-11-28b) kým je na obrazovke uložená kópia, akcie sa nezapíšu a povedia prečo (namiesto „Najprv sa prihlás“ alebo ničoho)
+  const liveWaitMsg=()=>offlineMode ? 'Si offline – zmeny sa teraz nedajú uložiť.' : LIVE_WAIT;
+  function notLive(){ if(!offlineFromCache) return false; showToast(liveWaitMsg(), 3000); return true; }
+  // (2026-11-28b) zariadenie bez platného hesla: kópiu zmazať (nesmie sa ukázať ani bez internetu); ak je na obrazovke, načítať stránku znova bez dát
+  function leaveCache(){ dropCache(); if(!offlineFromCache) return false; location.reload(); return true; }
   function goOffline(){
     offlineMode=true; dbAvailable=false;
     if(!scheduleLoaded || !employeesLoaded) loadFromCache();
+    // (2026-11-28b) prihlásenie kódom čakajúce na živé dáta sa pri výpadku zahodí a kód sa vymaže (zdieľaný tablet: nesmie ostať čitateľný
+    // počas celého výpadku a po návrate siete prihlásiť toho, kto vtedy ťukol) – rovnako ako pokus o prihlásenie bez internetu
+    if(heroErrMsg===LOGIN_WAIT){ pendingLogin=null; heroErrMsg='Si offline, prihlásiť sa nedá.'; if($('codeInput')) $('codeInput').value=''; }
     renderAll();
   }
   function goOnline(){
     if(!offlineMode) return;
-    offlineMode=false; offlineFromCache=false; dbAvailable=dbReady;
+    // (2026-11-28b) kým je na obrazovke niečo z kópie, zápisy sa neuvoľnia – urobí to liveGot, keď prídu živé dáta
+    offlineMode=false; if(!offlineFromCache) dbAvailable=dbReady;
     renderAll();
   }
   // krátke výpadky (pri štarte alebo v tuneli) sa ignorujú, offline sa vyhlási až po 4 sekundách
@@ -4638,9 +4846,18 @@
   }
   function renderOfflineBanner(){
     const b=$('offlineBanner');
+    b.classList.remove('quiet');
     // (2026-10-31) zariadenie nie je prihlásené → Smeny sa nenačítajú; heslo zariadenia sa zadá raz na úvode
     if(devNeed){ b.hidden=false; b.innerHTML=`🔐 ${esc(devErr||'Toto zariadenie ešte nie je prihlásené, preto sa Smeny nenačítajú.')} <a href="./" style="color:inherit;font-weight:800;text-decoration:underline">Prihlásiť zariadenie na úvode ›</a>`; return; }
-    if(!offlineMode){ b.hidden=true; b.textContent=''; return; }
+    if(!offlineMode){
+      // (2026-11-28b) na obrazovke je uložená kópia a aktuálne dáta neprišli ani po ~1,2 s → tichý text (🔐 a offline majú prednosť);
+      // čas kópie: dnes len HH:MM, inak aj dátum
+      if(offlineFromCache && cacheSlow){
+        const when = (cacheTime && iso(new Date(cacheTime))===todayKey()) ? fmtClock(cacheTime) : fmtTsShort(cacheTime);
+        b.hidden=false; b.classList.add('quiet'); b.textContent=`⏳ Načítavam aktuálne smeny… (zobrazený stav z ${when})`; return;
+      }
+      b.hidden=true; b.textContent=''; return;
+    }
     b.hidden=false;
     b.textContent = offlineFromCache ? `📴 Bez internetu. Zobrazujem naposledy uložený stav (${fmtTsShort(cacheTime)}), iba na čítanie.`
       : (scheduleLoaded ? '📴 Bez internetu. Zobrazujem posledné načítané údaje, zmeny sa teraz neuložia.' : '📴 Bez internetu a nie sú uložené žiadne údaje. Pripoj sa na internet.');
@@ -4702,6 +4919,7 @@
     return out;
   }
   async function fixDataIssues(ids){
+    if(notLive()) return false;   // (2026-11-28b) podľa kópie (bez kódov) by sa „opravovalo“ zle
     if(!manager||!dbAvailable) return false;
     const list=dataIssues().filter(i=>ids.includes(i.id) && i.patch && Object.keys(i.patch).length);
     if(!list.length){ showToast('Nie je čo opraviť.'); return false; }
@@ -4723,7 +4941,7 @@
       : '<p class="sub" style="color:#7fdc9b;">✓ Údaje sú v poriadku. Nenašli sa žiadne nezrovnalosti.</p>';
     document.querySelectorAll('#dataList [data-dfix]').forEach(x=>x.onclick=async()=>{ await fixDataIssues([x.dataset.dfix]); renderDataCheck(); });
   }
-  function openDataCheck(){ if(!manager) return; renderDataCheck(); $('dataModal').classList.add('open'); }
+  function openDataCheck(){ if(!manager) return; if(notLive()) return; renderDataCheck(); $('dataModal').classList.add('open'); }   // (2026-11-28b) z kópie by všetci boli „bez kódu“
 
   // ---------- záznam prihlásení dňa (vedúci vidí aj tých, ktorí už na smene nie sú) ----------
   // days/<deň>/su/<id> = { n:meno, t:čas, a:'in'|'out', b:'self'|'mgr' }
@@ -4830,6 +5048,7 @@
     const lim=dayLimit(key); return lim>0 && (d.employees||[]).length>=lim;
   }
   async function setStandby(key, val){
+    if(offlineFromCache) return { ok:false, reason:liveWaitMsg() };   // (2026-11-28b) z uloženej kópie sa nezapisuje
     if(!myName||!dbAvailable) return { ok:false, reason:'Najprv sa prihlás.' };
     const d=dayObj(key);
     if(val){
@@ -4852,6 +5071,7 @@
     return r.ok;
   }
   async function removeStandby(key, name){
+    if(notLive()) return false;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable) return false;
     try{ await scheduleRef.child(key).child('sb').child(ratingKey(name)).remove(); return true; }
     catch(e){ showToast('Nepodarilo sa uložiť.'); return false; }
@@ -4875,10 +5095,11 @@
   // dni, kde niekto flexibilne chce jeden z výberu (a ešte to nemá splnené) – pre nápovedu vo formulári pridania zamestnanca a v návrhu zostavy
   function flexInfo(key){ if(!feat('flexwant')) return []; return openFlex().filter(x=>x.days.includes(key)).map(x=>({ name:x.from, want:x.want, of:x.days.length })); }
   function flexPrune(){
-    if(!manager || !flexRef || !clockOk()) return;
+    if(offlineFromCache || !manager || !flexRef || !clockOk()) return;   // (2026-11-28b) nič nemazať podľa uloženej kópie (flex/$id smie mazať aj zariadenie)
     allFlex().filter(x=>flexFulfilled(x) || flexExpired(x)).forEach(x=>{ try{ flexRef.child(x.id).remove(); }catch(e){} });
   }
   async function createFlex(keys, want){
+    if(offlineFromCache) return { ok:false, reason:liveWaitMsg() };   // (2026-11-28b) výber ostane (multiFlexConfirm ukáže hlášku)
     if(!myName||!dbAvailable||!feat('flexwant')) return false;
     const days=Array.from(new Set(keys)).filter(flexUsable).sort();
     if(days.length<2) return { ok:false, reason:'Vyber aspoň 2 dni.' };
@@ -4891,6 +5112,7 @@
     }catch(e){ return { ok:false, reason:'Nepodarilo sa uložiť (nastav nové pravidlá vo Firebase).' }; }
   }
   async function cancelFlex(id){
+    if(notLive()) return false;   // (2026-11-28b) dbAvailable tu nie je
     const x=flex[id]; if(!x || (!manager && x.from!==myName)) return false;
     try{ await flexRef.child(id).remove(); showToast('Zrušené'); return true; }
     catch(e){ showToast('Nepodarilo sa uložiť.'); return false; }
@@ -4916,6 +5138,7 @@
   }
   function askFlexWant(){
     if(!myName||manager||!feat('flexwant')) return;
+    if(notLive()) return;   // (2026-11-28b) dni by sa vyberali zbytočne
     const raw=prompt('Z viacerých dní chceš koľko? (napr. 1, ak je ti jedno ktorý)', '1');
     if(raw===null) return;
     const n=Math.max(0, Math.min(31, Math.round(Number(raw))||0));
@@ -4995,6 +5218,7 @@
     if(myName===name){ myName=''; localStorage.removeItem('cp_myname'); }
   }
   async function regenCode(name){
+    if(notLive()) return;   // (2026-11-28b, G3) zoznam z kópie je bez kódov
     if(!manager||!dbAvailable) return;
     const code=randomCode(); const list=employees.list.map(e=>e.name===name?{name,code}:e);
     if(await writeEmployees(list)) showToast(`Nový kód pre ${name}: ${code}`);
@@ -5005,6 +5229,11 @@
     if(Date.now()<lockUntil) return heroLoginError(`Príliš veľa pokusov. Skús to o ${Math.ceil((lockUntil-Date.now())/1000)} s.`);
     const entry=employees.list.find(e=>e.name===name);
     if(!entry) return heroLoginError('Vyber meno zo zoznamu.');
+    // (2026-11-28b) mená z uloženej kópie sú bez kódov: inak by prešiel PRÁZDNY kód a správny by hlásil chybu a zamkol – nepočíta sa ako pokus;
+    // napísaný kód ostane v políčku; (2026-11-28b, G4) pokus sa zapamätá len v pamäti a liveGot ho po živých dátach raz zopakuje (alebo kód vymaže)
+    if(offlineFromCache){ pendingLogin={ name, code:String(code) }; return heroLoginError(LOGIN_WAIT, true); }
+    // živé dáta, ale zamestnanec nemá kód (napr. po obnove zálohy): prázdny kód neprejde, nepočíta sa ako pokus
+    if(!String(entry.code||'').trim()) return heroLoginError('Nemáš pridelený kód – ozvi sa vedúcemu.');
     if(String(entry.code)!==String(code).trim()){
       loginFails++;
       if(loginFails>=5){ loginFails=0; localStorage.setItem('cp_lockuntil',String(Date.now()+60000)); return heroLoginError('Príliš veľa pokusov. Skús to o minútu.'); }
@@ -5018,7 +5247,10 @@
   }
   function doLogout(){ myName=''; localStorage.removeItem('cp_myname'); try{ localStorage.setItem('waiter', JSON.stringify('')); }catch(e){} renderAll(); }
   let heroErrMsg='';
-  function heroLoginError(m){ heroErrMsg=m; if($('codeInput')) $('codeInput').value=''; renderAll(); }   // kód nesmie ostať v políčku pre ďalšieho človeka
+  // (2026-11-28b, G4) prihlásenie kódom počas uloženej kópie { name, code } – len v pamäti, liveGot ho po živých dátach vynuluje
+  let pendingLogin=null;
+  // kód nesmie ostať v políčku pre ďalšieho človeka; (2026-11-28b) keepCode = nechať ho (len „ešte sa načítava zoznam“ pri uloženej kópii)
+  function heroLoginError(m, keepCode){ heroErrMsg=m; if(!keepCode && $('codeInput')) $('codeInput').value=''; renderAll(); }
 
   // ---------- render ----------
   function message(id,text){ $(id).textContent=text; $(id).classList.add('show'); }
@@ -5044,7 +5276,8 @@
     const lb=$('logoutBtn'); if(lb) lb.onclick=doLogout;
     const mb=$('managerBtn'); if(mb) mb.onclick=()=>{ $('pin').value=''; $('managerModal').classList.add('open'); setTimeout(()=>$('pin').focus(),50); };
     const kb=$('lockBtn'); if(kb) kb.onclick=doManagerLogout;
-    const sb=$('settingsBtn'); if(sb) sb.onclick=()=>{ fillViewAsSel(); $('settingsModal').classList.add('open'); };
+    // (2026-11-28b) ⚙ Nastavenia nie nad uloženou kópiou: rozpísané polia z kópie by po uložení prepísali novšie nastavenia
+    const sb=$('settingsBtn'); if(sb) sb.onclick=()=>{ if(notLive()) return; fillViewAsSel(); $('settingsModal').classList.add('open'); };
     const bmb=$('backMgrBtn'); if(bmb) bmb.onclick=backToManager;
     const bb=$('boardBtn'); if(bb) bb.onclick=openBoard;
     const eb=$('extraBtn'); if(eb) eb.onclick=openExtra;
@@ -5107,6 +5340,7 @@
 
   function exportMyIcs(){
     if(!myName) return;
+    if(notLive()) return;   // (2026-11-28b) do kalendára v mobile nie smeny z uloženej kópie
     const tk=todayKey();
     const mine=Object.keys(schedule.days||{}).sort().filter(k=>k>=tk && ((schedule.days[k]||{}).employees||[]).includes(myName));
     if(!mine.length){ showToast('Nemáš žiadne nadchádzajúce smeny.'); return; }
@@ -5192,6 +5426,7 @@
     return (wd===null && we===null) ? null : { wd, we };
   }
   async function saveWeekWant(){
+    if(notLive()){ renderMine(); return; }   // (2026-11-28b, G3) hodnota sa hneď vráti s hláškou (inak by neskôr potichu zmizla)
     if(!myName||manager||!dbAvailable) return;
     const clamp=(v,max)=>{ if(v==='') return null; const n=Math.max(0, Math.min(max, parseInt(v,10)||0)); return n; };
     const wd=clamp($('wantWdInput').value, 4), we=clamp($('wantWeInput').value, 3);
@@ -5274,10 +5509,11 @@
     document.querySelectorAll('[data-person]').forEach(x=>x.onclick=()=>openPerson(x.dataset.person));
     document.querySelectorAll('[data-done]').forEach(x=>x.onclick=()=>{ togglePersonDone(x.dataset.done); renderRoster(); });
     document.querySelectorAll('[data-pnote]').forEach(x=>x.onclick=()=>openPNote(x.dataset.pnote));
-    document.querySelectorAll('[data-rename]').forEach(x=>x.onclick=()=>{ const old=x.dataset.rename; const nw=prompt(`Nové meno pre „${old}“:`, old); if(nw!==null) renameEmployee(old,nw); });
+    // (2026-11-28b, G3) premenovanie, odstránenie a pridanie zamestnanca počas uloženej kópie: hláška ešte pred otázkou / bez vymazania mena
+    document.querySelectorAll('[data-rename]').forEach(x=>x.onclick=()=>{ if(notLive()) return; const old=x.dataset.rename; const nw=prompt(`Nové meno pre „${old}“:`, old); if(nw!==null) renameEmployee(old,nw); });
     document.querySelectorAll('[data-regen]').forEach(x=>x.onclick=()=>regenCode(x.dataset.regen));
-    document.querySelectorAll('[data-remove-emp]').forEach(x=>x.onclick=()=>{ const n=x.dataset.removeEmp, tk=todayKey(), sm=Object.keys(schedule.days||{}).filter(k=>k>=tk && ((schedule.days[k]||{}).employees||[]).includes(n)).length; if(confirm(`Odstrániť "${n}" zo zoznamu?`+(sm?`\n\nMá zapísané budúce smeny (${sm}). Tie ostanú, uprav ich v kalendári.`:''))) removeEmployeeName(n); });
-    $('addEmpBtn').onclick=()=>{ addEmployee($('newEmpInput').value); $('newEmpInput').value=''; };
+    document.querySelectorAll('[data-remove-emp]').forEach(x=>x.onclick=()=>{ if(notLive()) return; const n=x.dataset.removeEmp, tk=todayKey(), sm=Object.keys(schedule.days||{}).filter(k=>k>=tk && ((schedule.days[k]||{}).employees||[]).includes(n)).length; if(confirm(`Odstrániť "${n}" zo zoznamu?`+(sm?`\n\nMá zapísané budúce smeny (${sm}). Tie ostanú, uprav ich v kalendári.`:''))) removeEmployeeName(n); });
+    $('addEmpBtn').onclick=()=>{ if(notLive()) return; addEmployee($('newEmpInput').value); $('newEmpInput').value=''; };
   }
 
   function monthHTML(date){
@@ -5407,6 +5643,18 @@
   function openShift(date, keep){
     selected=date; const d=dayObj(date);
     const fresh=!$('shiftModal').classList.contains('open');
+    // (2026-11-28b) polia poznámky, minima a limitu sa plnia pri otvorení okna, pri zmene dňa (‹ › – inak ostali z predošlého dňa a uložili
+    // by sa k inému dňu) a keď živé dáta nahradia uloženú kópiu (inak by uloženie prepísalo novší text). Pri prechode z kópie sa pole,
+    // do ktorého sa práve píše (fokus), neprepíše; pri otvorení a zmene dňa sa plní vždy (je to formulár iného dňa).
+    // (2026-11-28b, G1) pri prechode z kópie sa prepíše len pole, ktoré používateľ NEZMENIL (je v ňom to, čo tam naposledy dala appka):
+    // vedúci mohol počas kópie napísať poznámku/minimum/limit a ťuknúť Uložiť (hláška) – živé dáta by jeho text prepísali starou hodnotou
+    // a druhé Uložiť by ju zapísalo s hláškou o úspechu. Zmenené pole ostáva (zámer používateľa). Nezmenené pole sa doplní aj s fokusom
+    // (vedúci doň ťukol, ale ešte nepísal) – inak by v ňom ostala hodnota z kópie a Uložiť by ju zapísalo cez novšiu.
+    const newDay=fresh || dayFill.key!==date, refill=newDay || (dayFill.cache && !offlineFromCache);
+    const pv=dayFill.v;
+    dayFill={ key:date, cache:offlineFromCache, v:pv };
+    const fillDay=(id,v)=>{ const el=$(id);
+      if(newDay || (refill && String(el.value)===(id in pv ? pv[id] : ''))){ el.value=v; pv[id]=String(el.value); } };
     $('shiftTitle').textContent=new Date(date+'T12:00').toLocaleDateString('sk-SK',{weekday:'long',day:'numeric',month:'long'});
 
     // poznámka
@@ -5415,13 +5663,13 @@
     $('noteTitle').hidden = !manager && !noteText;
     $('noteView').innerHTML = (!manager && noteText) ? `<div class="note-box">📝 ${esc(noteText)}</div>` : '';
     $('noteEditBox').hidden = !manager;
-    if(manager && fresh) $('noteInput').value = d.note || '';
+    if(manager) fillDay('noteInput', d.note || '');
 
     // limit pre deň (zobrazí sa iba keď je limit zapnutý)
-    $('limitBox').hidden = !(manager && limitCfg.enabled);
+    $('dayLimitBox').hidden = !(manager && limitCfg.enabled);
     if(manager && limitCfg.enabled){
       $('limitInfo').textContent = `(štandardný pre tento deň: ${dayDefaultLimit(date)||'žiadny'}${periodFor(date)?` – obdobie „${periodFor(date).name||''}“`:''})`;
-      if(fresh) $('dayLimitInput').value = (d.limit===undefined||d.limit===null) ? '' : d.limit;
+      fillDay('dayLimitInput', (d.limit===undefined||d.limit===null) ? '' : d.limit);
     }
 
     // „na tento deň treba“ (minimum pre deň): vedúci ho má k dispozícii vždy, aj keď je všeobecné minimum vypnuté
@@ -5430,7 +5678,7 @@
       $('minInfo').textContent = minCfg.enabled
         ? `(štandardné pre tento deň: ${dayDefaultMin(date)||'žiadne'}${periodFor(date)?` – obdobie „${periodFor(date).name||''}“`:''})`
         : '(platí len pre tento deň)';
-      if(fresh) $('dayMinInput').value = (d.min===undefined||d.min===null) ? '' : d.min;
+      fillDay('dayMinInput', (d.min===undefined||d.min===null) ? '' : d.min);
       const tt=dayTotals(date), missing=Math.max(0, tt.min-tt.signed);
       $('minStatus').textContent = tt.min>0 ? `Treba ${tt.min}, prihlásených ${tt.signed}${missing?` – ${needWord(missing)}`:' ✓ splnené'}.` : 'Nezadané.';
     }
@@ -5563,7 +5811,8 @@
     on('alwaysCan',()=>setAlwaysCan(selected,true).then(again));
     on('unAlwaysCan',()=>setAlwaysCan(selected,false).then(again));
     on('offDay',()=>setDayOff(selected,true).then(again));
-    on('callDay',()=>{ const t=dayTotals(selected); const mode=((t.min>0 && t.signed<t.min) || t.signed===0) ? 'days' : 'notice'; $('shiftModal').classList.remove('open'); openCall(mode,[selected]); });
+    on('callDay',()=>{ if(notLive()) return;   // (2026-11-28b) výzva nie z uloženej kópie (okno dňa ostane otvorené)
+      const t=dayTotals(selected); const mode=((t.min>0 && t.signed<t.min) || t.signed===0) ? 'days' : 'notice'; $('shiftModal').classList.remove('open'); openCall(mode,[selected]); });
     on('unOffDay',()=>setDayOff(selected,false).then(again));
     on('closeDay',()=>setDayClosed(selected,true).then(again));
     on('reopenDay',()=>setDayClosed(selected,false).then(again));
@@ -5582,6 +5831,7 @@
 
   function openExport(){
     if(!manager) return;
+    if(notLive()) return;   // (2026-11-28b) export nie z uloženej kópie
     const set=new Set();
     Object.keys(schedule.days||{}).forEach(k=>{ const t=dayTotals(k); if(t.signed>0||t.closed||t.note||t.hasRes) set.add(k.slice(0,7)); });
     const vis=getVisibleMonths()[0]; const visKey=`${vis.year}-${String(vis.month+1).padStart(2,'0')}`;
@@ -5600,6 +5850,7 @@
   async function exportExcel(month){
     month=month||'all';
     if(!manager) return;
+    if(notLive()) return;   // (2026-11-28b)
     if(typeof XLSX==='undefined'){
       showToast('Pripravujem Excel…');
       try{ await loadXlsx(); }catch(e){ showToast('Excel knižnica sa nenačítala, skontroluj internet a skús znova.'); return; }
@@ -5740,7 +5991,8 @@
     if($('checkModal').classList.contains('open')) renderCheck();
   }
 
-  $('resAddBtn').onclick=()=>{ addReservation(selected,$('resTitle').value,$('resNote').value,$('resStaff').value).then(()=>{ $('resTitle').value=''; $('resNote').value=''; $('resStaff').value=''; openShift(selected); }); };
+  $('resAddBtn').onclick=()=>{ if(notLive()) return;   // (2026-11-28b) pri uloženej kópii sa rozpísaná rezervácia nezmaže
+    addReservation(selected,$('resTitle').value,$('resNote').value,$('resStaff').value).then(()=>{ $('resTitle').value=''; $('resNote').value=''; $('resStaff').value=''; openShift(selected); }); };
   $('exportBtn').onclick=openExport;
   $('rmPrev').onclick=()=>{ rosterOffset--; refreshRosterViews(); };
   $('rmNext').onclick=()=>{ rosterOffset++; refreshRosterViews(); };
@@ -5901,7 +6153,7 @@
   $('availPrev').onclick=()=>{ availOffset--; renderAvail(); };
   $('availNext').onclick=()=>{ availOffset++; renderAvail(); };
   $('availToday').onclick=()=>{ availOffset=0; renderAvail(); };
-  $('planBtn').onclick=()=>{ planOffset=0; renderPlan(); $('planModal').classList.add('open'); };
+  $('planBtn').onclick=()=>{ if(notLive()) return; planOffset=0; renderPlan(); $('planModal').classList.add('open'); };   // (2026-11-28b) plán (zdieľanie, tlač) nie z uloženej kópie
   $('planPrev').onclick=()=>{ planOffset--; renderPlan(); };
   $('planNext').onclick=()=>{ planOffset++; renderPlan(); };
   $('planToday').onclick=()=>{ planOffset=0; renderPlan(); };
@@ -5954,11 +6206,12 @@
   $('weekSave').onclick=saveWeek;
   $('perAdd').onclick=addPeriod;
   $('goWeekRules').onclick=()=>{
+    if(notLive()) return;   // (2026-11-28b) ⚙ Nastavenia nie nad uloženou kópiou (okno dňa ostane otvorené)
     $('shiftModal').classList.remove('open');
     $('settingsModal').classList.add('open'); $('weekBox').open=true;
     try{ $('weekBox').scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
   };
-  $('backupBtn').onclick=()=>{ downloadBackup(''); showToast('Záloha stiahnutá 💾'); };
+  $('backupBtn').onclick=()=>{ if(notLive()) return; downloadBackup(''); showToast('Záloha stiahnutá 💾'); };   // (2026-11-28b) záloha z kópie by bola bez kódov a hodnotení
   $('restoreBtn').onclick=()=>$('restoreFile').click();
   $('restoreFile').onchange=async e=>{
     const f=e.target.files && e.target.files[0];
