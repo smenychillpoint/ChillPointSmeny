@@ -683,7 +683,7 @@
     <div class="legend" id="legend"></div>
     <footer>Každý deň je otvorený na prihlásenie, kým ho vedúci nezavrie. Potom už zmeny robí iba vedúci.
       <!-- pri nahrávaní na GitHub skontroluj: tento súbor = smeny.html (Smeny); index.html je úvodná stránka; pri každej úprave zmeň dátum -->
-      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-11-28b· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
+      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-11-29· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
   </main>
 
   <!-- všetky nastavenia vedúceho pokope (tlačidlo ⚙ Nastavenia hore); obsah #settingsSection sa sem presunie pri štarte -->
@@ -1245,6 +1245,8 @@
   const isOldAccount = u => !!u && ![MANAGER_EMAIL, DEVICE_EMAIL].includes((u.email||'').toLowerCase());
   const BAD_PW = /wrong-password|invalid-credential|invalid-login|user-not-found|user-disabled|invalid-email/;
   let devNeed=false, devErr='';   // devNeed = zariadenie nie je prihlásené → pás hore s odkazom na úvod
+  // (2026-11-29, 2. kolo kontroly) zlé heslo zariadenia nad kópiou → leaveCache načíta stránku znova; presná hláška prežije reload (cp_deverr)
+  try{ if(sessionStorage.getItem('cp_deverr')){ sessionStorage.removeItem('cp_deverr'); devErr='Uložené heslo zariadenia už neplatí – zadaj nové na úvode.'; } }catch(e){}
   const $=id=>document.getElementById(id);
 
   let db=null, dbAvailable=false;
@@ -1561,17 +1563,26 @@
           // (2026-11-05) starý účet sa odhlási, signOut sem príde znova s u = null; zlyhané odhlásenie nesmie nechať stránku prázdnu
           if(isOldAccount(u)){
             stopData();
+            manager=false; viewAsActive=false;   // (2026-11-29) rola mohla prísť z kópie (earlyBoot) – starý účet nie je vedúci ani pri zlyhanom signOut
             if(viewAsName){ viewAsName=''; myName=''; try{ localStorage.removeItem('cp_viewAs'); localStorage.removeItem('cp_myname'); localStorage.removeItem('waiter'); }catch(e){} }   // režim 👁 bez vedúceho nesmie nechať cudzie meno (ani po ďalšom prihlásení bez obnovenia stránky)
             auth.signOut().catch(()=>{ devNeed=true; renderAll(); });
             return;
           }
           // (2026-11-28b) odhlásenie (predtým bol prihlásený účet – bootDone), kým je na obrazovke uložená kópia → kópiu zmazať a stránku
           // načítať znova bez dát (renderAll bez dát prekreslí len horný pás, kalendár z kópie by ostal)
-          if(!u && offlineFromCache && bootDone){ dropCache(); location.reload(); return; }
+          // (2026-11-29) okrem prvého volania po earlyBoot (earlyAcct): to nie je odhlásenie, ale „v mobile nie je uložený účet“ → ide sa
+          // ako doteraz bez účtu (devAutoLogin; bez hesla / so zlým heslom kópiu zmaže leaveCache, bez internetu ostane ako offline zobrazenie)
+          if(!u && offlineFromCache && bootDone && !earlyAcct){ dropCache(); location.reload(); return; }
           // (2026-10-31) dáta až po prihlásení; bez účtu sa prihlási zariadenie
+          // (2026-11-29, kontrola) bez účtu sa zruší aj čakajúce uloženie kópie (saveCacheSoon, 3 s) – inak by kópiu, ktorú práve zmaže
+          // leaveCache (bez hesla / zlé heslo), o chvíľu uložilo znova a earlyBoot by ju ukázal prehliadaču bez účtu
           if(u){ devNeed=false; devErr=''; startData(); }
-          else { stopData(); devAutoLogin(); }
+          else { stopData(); clearTimeout(cacheTimer); cacheTimer=null; devAutoLogin(); }
           const isMgrAuth = !!u && (u.email||'').toLowerCase()===MANAGER_EMAIL.toLowerCase();
+          // ⚡ (2026-11-29) kalendár z kópie už je na obrazovke (earlyBoot) s rolou z kópie – keď sedí, celé prekreslenie tu netreba
+          // (renderAll by tu na mobile na stovky ms zdržal vytvorenie spojenia s databázou); iná rola → prekreslí sa hneď ako doteraz
+          const sameEarly = !!u && !!earlyAcct && offlineFromCache && earlyAcct===(isMgrAuth ? 'm' : 'd');
+          earlyAcct='';
           viewAsActive = isMgrAuth && !!viewAsName;
           manager = isMgrAuth && !viewAsActive;
           if(viewAsActive) myName = viewAsName;
@@ -1584,7 +1595,7 @@
           // ⚡ (2026-11-28b) rola je už známa naisto a odbery sú odoslané → hneď naposledy uložený kalendár z tohto zariadenia (len raz a len
           // kým neprišli živé dáta; kreslí sa v ďalšej úlohe – bootFromCache). renderAll tu bez dát obnoví len pás hore.
           if(u) bootFromCache();
-          renderAll();
+          if(!sameEarly) renderAll();
         });
       }
     }catch(e){}
@@ -1597,20 +1608,37 @@
   // ⚡ (2026-11-26) dáta prichádzajú po jednom uzle (pri otvorení ~20 za sebou) a každý predtým spustil celé renderAll() → teraz
   // len raz za snímok. Len v dátových odberoch – ťuknutia a akcie prekresľujú hneď ako doteraz. Skrytá stránka nekreslí snímky,
   // preto tam poistka časovačom (renderAll robí u vedúceho aj upratovanie).
-  let rsQ=0;
-  function renderSoon(){ if(rsQ) return; const go=()=>{ rsQ=0; renderAll(); }; rsQ = document.hidden ? setTimeout(go,50) : requestAnimationFrame(go); }
+  // ⚡ (2026-11-29) kým je na obrazovke uložená kópia a živé dáta ešte len prichádzajú (prvých ~1,2 s), medziprekreslenia sa vynechajú
+  // (rsSkip) – kópiu nahradí jedno prekreslenie, keď prídu všetky jej uzly (liveGot → renderSoon). Pri pomalom pripojení (cacheSlow) a bez
+  // internetu sa kreslí priebežne ako doteraz; pri prepnutí na cacheSlow sa hneď prekreslí, čo už prišlo (armCacheSlow – spúšťa ho applyCache
+  // a po earlyBoot znova koniec startData).
+  let rsQ=0, rsSkip=false;
+  function renderSoon(){
+    if(offlineFromCache && cachePend.size && !cacheSlow && !offlineMode){ rsSkip=true; return; }
+    rsSkip=false;
+    if(rsQ) return; const go=()=>{ rsQ=0; renderAll(); }; rsQ = document.hidden ? setTimeout(go,50) : requestAnimationFrame(go);
+  }
   // zariadenie sa prihlási heslom uloženým na úvode; bez neho / so zlým heslom → pás hore s odkazom na úvod (🔐 karta)
+  // (2026-11-29, kontrola) devLoginP = prebiehajúce prihlásenie zariadenia: prihlásenie vedúceho z okna „🔒 Vedúci“ naň najprv počká – inak by
+  // neskoršia odpoveď zariadenia vedúceho hneď prepísala (od earlyBoot je horný pás s tlačidlom vidieť už počas prihlasovania zariadenia)
+  // (2. kolo kontroly) a naopak: kým sa prihlasuje vedúci (mgrLoginBusy), zariadenie sa neprihlasuje – až po ňom, ak sa mu nepodarí (devRetry);
+  // a druhé prihlásenie zariadenia sa nespustí, kým beží prvé (blikajúca sieť → onConnectionChange viackrát)
+  let devLoginP=null, mgrLoginBusy=false, devRetry=false;
   async function devAutoLogin(){
+    if(devLoginP) return;
+    if(mgrLoginBusy){ devRetry=true; return; }
     let pw=''; try{ pw=localStorage.getItem('cp_devpw')||''; }catch(e){}
     // (2026-11-28b) bez hesla / so zlým heslom sa uložená kópia zmaže (leaveCache; ak je práve na obrazovke, stránka sa načíta znova bez dát);
     // pri chybe siete ostáva (zobrazenie bez internetu)
     if(!pw || !auth){ devNeed=true; if(!pw && leaveCache()) return; renderAll(); return; }
-    try{ await auth.signInWithEmailAndPassword(DEVICE_EMAIL, pw); }
+    let p=null;
+    try{ p=auth.signInWithEmailAndPassword(DEVICE_EMAIL, pw); devLoginP=p; await p; }
     catch(e){
-      if(BAD_PW.test((e&&e.code)||'')){ try{ localStorage.removeItem('cp_devpw'); }catch(er){} devErr='Uložené heslo zariadenia už neplatí – zadaj nové na úvode.'; if(leaveCache()) return; }
+      if(BAD_PW.test((e&&e.code)||'')){ try{ localStorage.removeItem('cp_devpw'); }catch(er){} devErr='Uložené heslo zariadenia už neplatí – zadaj nové na úvode.'; try{ sessionStorage.setItem('cp_deverr','1'); }catch(er){} if(leaveCache()) return; try{ sessionStorage.removeItem('cp_deverr'); }catch(er){} }
       else devErr='Zariadenie sa nepodarilo prihlásiť – skontroluj internet.';
       devNeed=true; renderAll();
     }
+    finally{ if(p && devLoginP===p) devLoginP=null; }
   }
   function startData(){
     if(dataSubs.length || !scheduleRef) return;
@@ -1655,7 +1683,6 @@
     sub(flexRef, snap=>{ flex=snap.val()||{}; cfgGot('flex',1); renderSoon(); }, err=>{ flex={}; cfgGot('flex'); });
     // Chýba/Kúpiť sa zapisuje a odškrtáva už len na úvodnej stránke (index.html) - tu sa len načíta (počty, upratovanie)
     sub(boardRef, snap=>{ board=snap.val()||{}; pruneBoard(); renderSoon(); }, err=>{ board={}; });
-    sub(menuRef, snap=>{ menu=snap.val()||{}; renderSoon(); }, err=>{ menu={}; });
     sub(todosRef, snap=>{ todos=snap.val()||{}; cfgGot('todos',1); renderSoon();
       if(!todoHashDone){ todoHashDone=true; if(location.hash==='#ulohy'){ try{ window.history.replaceState(null,'',location.pathname); }catch(e){} openTodo(); } }
     }, err=>{ todos={}; cfgGot('todos'); });
@@ -1686,6 +1713,12 @@
     sub(recurringRef, snap=>{ recurring=snap.val()||{}; cfgGot('recurring',1); renderSoon(); }, err=>{ recurring={}; cfgGot('recurring'); });
     // Žiadosti o výmenu smien
     sub(swapsRef, snap=>{ swaps=snap.val()||{}; swapsLoaded=true; cfgGot('swaps',1); renderSoon(); }, err=>{ swaps={}; swapsLoaded=true; cfgGot('swaps'); renderSoon(); });
+    // ⚡ (2026-11-29) cenník z Objednávok (~28 kB, len na výber pri „Vzal/a som si“) až na koniec: Firebase posiela odpovede v poradí
+    // odberov a koniec stavu z kópie (nastavenia za ním) čakal aj na jeho stiahnutie
+    sub(menuRef, snap=>{ menu=snap.val()||{}; renderSoon(); }, err=>{ menu={}; });
+    // (2026-11-29, kontrola) kópia z earlyBoot je na obrazovke už pred prihlásením → 1,2 s (tichý štítok, koniec vynechávania prekreslení)
+    // sa ráta znova od odoslania odberov – ako v 28b, keď sa kópia kreslila až po nich (na mobile Auth trvá aj stovky ms)
+    if(offlineFromCache && !cacheSlow) armCacheSlow();
   }
   async function migrateWrite(raw, force){
     if(!dbAvailable || migrating) return;
@@ -4721,12 +4754,15 @@
     recurring:v=>{ recurring=v; }, swaps:v=>{ swaps=v; }, flex:v=>{ flex=v; }, notices:v=>{ notices=v; }, noticeAcks:v=>{ noticeAcks=v; },
     weekwant:v=>{ weekWant=v; }, todos:v=>{ todos=v; }
   };
-  function dropCache(){ try{ localStorage.removeItem(CACHE_KEY); }catch(e){} }
+  // (2026-11-29, kontrola) aj čakajúce uloženie (saveCacheSoon) sa zruší – inak by zmazanú kópiu o chvíľu uložilo znova
+  function dropCache(){ clearTimeout(cacheTimer); cacheTimer=null; try{ localStorage.removeItem(CACHE_KEY); }catch(e){} }
   function saveCacheNow(){
     // (2026-11-28b) len zo živých dát: nie z kópie, nie po chybe odberu rozvrhu/zamestnancov; z nastavení len uzly, ktoré prišli živé
     if(offlineFromCache || !liveSched || !liveEmp || liveErr || !scheduleLoaded || !employeesLoaded) return;
     const cfg={}; Object.keys(CFG_GET).forEach(k=>{ if(liveCfg.get(k)===true) cfg[k]=CFG_GET[k](); });
-    try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ v:2, t:Date.now(), days:schedule.days||{}, names:(employees.list||[]).map(e=>e.name), cfg })); }
+    // (2026-11-29) acct = kto bol prihlásený, keď sa kópia uložila ('m' účet vedúceho – aj v režime 👁, 'd' zariadenie) – earlyBoot podľa
+    // toho nastaví rolu ešte pred prihlásením
+    try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ v:2, t:Date.now(), acct:(manager||viewAsActive) ? 'm' : 'd', days:schedule.days||{}, names:(employees.list||[]).map(e=>e.name), cfg })); }
     catch(e){ dropCache(); }   // (2026-11-28b) plná kvóta: radšej žiadna kópia ako stará
   }
   function saveCacheSoon(){ if(cacheTimer) return; cacheTimer=setTimeout(()=>{ cacheTimer=null; saveCacheNow(); }, 3000); }
@@ -4747,10 +4783,11 @@
     });
     if(!cachePend.size) return false;
     scheduleLoaded=true; employeesLoaded=true; offlineFromCache=true; cacheTime=c.t||0; dbAvailable=false;
-    clearTimeout(cacheSlowT); cacheSlow=false;
-    cacheSlowT=setTimeout(()=>{ if(offlineFromCache){ cacheSlow=true; renderOfflineBanner(); } }, 1200);   // tichý text, ak živé dáta meškajú
+    clearTimeout(cacheSlowT); cacheSlow=false; armCacheSlow();
     return true;
   }
+  // tichý text, ak živé dáta meškajú (1,2 s); (2026-11-29) a prekresliť, čo z nich už prišlo (renderSoon ich dovtedy vynechával – rsSkip)
+  function armCacheSlow(){ clearTimeout(cacheSlowT); cacheSlowT=setTimeout(()=>{ if(offlineFromCache){ cacheSlow=true; renderOfflineBanner(); if(rsSkip) renderSoon(); } }, 1200); }
   function loadFromCache(){
     const c=readCache(); if(!c) return false;
     return applyCache(c);
@@ -4769,6 +4806,32 @@
         if(c && c.v===2 && c.cfg && typeof c.cfg==='object' && Date.now()-(c.t||0)<=CACHE_MAX_AGE && applyCache(c)) renderAll();
       }catch(e){ bootFailed(); }
     }, 0);
+  }
+  // ⚡ (2026-11-29) uložený kalendár ešte PRED prihlásením: Auth číta uloženého používateľa z IndexedDB (na PC ~0,1 s, na mobile viac)
+  // a bootFromCache čakal až na onAuthStateChanged. Kópia si od 29.11. pamätá, kto ju uložil (acct) – rola sa nastaví podľa nej rovnako
+  // ako v onAuthStateChanged a ten ju potom potvrdí: iná rola → prekreslí sa; v mobile nie je uložený účet → ďalej ako doteraz bez účtu
+  // (devAutoLogin: s heslom sa nad kópiou prihlási zariadenie, so zlým heslom kópia preč + reload, bez internetu ostane len na čítanie).
+  // Volá sa ako mikroúloha hneď po initDb: Auth už požiadal IndexedDB a číta počas kreslenia, stránka sa prvý raz ukáže rovno s kalendárom.
+  // Len kópia v:2 s acct a cfg do ~7 dní (staršia → ako doteraz cez bootFromCache), len keď sa načítali knižnice Firebase (auth), nie pri 👁
+  // na zariadení (onAuthStateChanged by meno zmazal). (kontrola) Uložené heslo zariadenia (cp_devpw) = zdieľané zariadenie (tablet na bare):
+  // kópia VEDÚCEHO sa tam skôr nekreslí – vedúci sa mohol odhlásiť inde (úvod, Objednávky) a ďalší človek by na chvíľu videl pohľad vedúceho;
+  // kópia ZARIADENIA sa naopak kreslí len s uloženým heslom (bez neho ju po zmene hesla či odhlásení nesmie vidieť prehliadač bez účtu).
+  // Inak ide všetko ako doteraz (bootFromCache až po onAuthStateChanged), len pomalšie.
+  let earlyAcct='';
+  function earlyBoot(){
+    if(bootDone || !auth || !scheduleRef || liveSched || liveEmp || (scheduleLoaded && employeesLoaded)) return;
+    const c=readCache();
+    if(!c || c.v!==2 || !c.cfg || typeof c.cfg!=='object' || (c.acct!=='m' && c.acct!=='d') || !(Date.now()-(c.t||0)<=CACHE_MAX_AGE)) return;
+    const isMgr = c.acct==='m';
+    if(!isMgr && viewAsName) return;
+    let devPw=''; try{ devPw=localStorage.getItem('cp_devpw')||''; }catch(e){}
+    if(isMgr ? !!devPw : !devPw) return;
+    bootDone=true;
+    try{
+      viewAsActive = isMgr && !!viewAsName; manager = isMgr && !viewAsActive; if(viewAsActive) myName = viewAsName;
+      earlyAcct = c.acct;
+      if(applyCache(c)) renderAll();
+    }catch(e){ bootFailed(); }   // (kontrola) earlyAcct ostáva: prvé onAuthStateChanged(null) potom nie je „odhlásenie“ → bez reloadu (slučka, keď úložisko kópiu nezmaže)
   }
   // kópia sa nedala použiť: zmazať ju a v pamäti späť bez dát; ak už bola na obrazovke, zápisy ostanú zablokované, kým prídu živé dáta
   // (2026-11-28b) potom stránku načítať znova už bez kópie, aby na obrazovke neostal napoly vykreslený stav z nej. Slučka nehrozí: po
@@ -4823,7 +4886,9 @@
   const liveWaitMsg=()=>offlineMode ? 'Si offline – zmeny sa teraz nedajú uložiť.' : LIVE_WAIT;
   function notLive(){ if(!offlineFromCache) return false; showToast(liveWaitMsg(), 3000); return true; }
   // (2026-11-28b) zariadenie bez platného hesla: kópiu zmazať (nesmie sa ukázať ani bez internetu); ak je na obrazovke, načítať stránku znova bez dát
-  function leaveCache(){ dropCache(); if(!offlineFromCache) return false; location.reload(); return true; }
+  // (2026-11-29, kontrola) reload len keď kópia naozaj zmizla z úložiska – inak by sa po ňom earlyBoot/leaveCache opakovali donekonečna
+  function leaveCache(){ dropCache(); if(!offlineFromCache || !cacheGone()) return false; location.reload(); return true; }
+  function cacheGone(){ let gone=true; try{ gone=localStorage.getItem(CACHE_KEY)===null; }catch(e){} return gone; }
   function goOffline(){
     offlineMode=true; dbAvailable=false;
     if(!scheduleLoaded || !employeesLoaded) loadFromCache();
@@ -6047,8 +6112,10 @@
     const pw=$('pin').value;
     if(!pw) return message('pinMsg','Zadaj heslo.');
     if(!auth) return message('pinMsg','Prihlasovanie nie je dostupné (skús obnoviť stránku).');
+    let mgrOk=false; mgrLoginBusy=true;   // (2026-11-29, 2. kolo) zariadenie sa medzitým neprihlasuje (devAutoLogin → devRetry)
     try{
-      await auth.signInWithEmailAndPassword(MANAGER_EMAIL, pw);
+      if(devLoginP){ try{ await devLoginP; }catch(e){} }   // (2026-11-29) najprv nech dobehne prebiehajúce prihlásenie zariadenia, potom vedúci
+      await auth.signInWithEmailAndPassword(MANAGER_EMAIL, pw); mgrOk=true;
       $('pin').value=''; $('pinMsg').classList.remove('show');
       $('managerModal').classList.remove('open');
     }catch(e){
@@ -6060,6 +6127,7 @@
       else if(c==='auth/network-request-failed') message('pinMsg','Chyba siete, skús znova.');
       else message('pinMsg','Nesprávne heslo.');
     }
+    finally{ mgrLoginBusy=false; if(devRetry){ devRetry=false; if(!mgrOk) devAutoLogin(); } }   // vedúci neprešiel → zariadenie (odložené)
   };
   $('pin').addEventListener('keydown',e=>{ if(e.key==='Enter') $('unlock').click(); });
   document.querySelectorAll('[data-close]').forEach(x=>x.onclick=()=>x.closest('.modal').classList.remove('open'));
@@ -6224,6 +6292,9 @@
   tickToday();
   renderAll();
   initDb();
+  // ⚡ (2026-11-29) uložený kalendár hneď (earlyBoot) – mikroúloha: beží po skripte ešte pred prvým vykreslením stránky, ale až keď
+  // Auth (jeho inicializácia je tiež mikroúloha, zaradená vo firebase.auth() v initDb) požiadal IndexedDB o uloženého používateľa
+  Promise.resolve().then(earlyBoot);
 </script>
 </body>
 </html>
