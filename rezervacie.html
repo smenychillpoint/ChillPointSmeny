@@ -316,6 +316,48 @@
     .mailbox pre{margin:0;padding:10px;white-space:pre-wrap;word-break:break-word;font:13px/1.5 Arial,Helvetica,sans-serif}
     .issues{background:#3a1717;border:1px solid #7a3434;color:#ffb0b0;padding:8px 10px;margin:8px 0;font-size:13px;line-height:1.45}
   </style>
+<script>
+// ⚡ (2026-11-30) service worker v7 ukáže stránku hneď z mobilu a novú verziu stiahne popri tom. Keď je iná, pošle (až po jej
+// uložení) správu 'cp-nova-verzia'. Kým sa stránky nikto nedotkol a nič si nepridala do histórie (do 10 s od otvorenia, každá
+// stránka najviac raz za minútu), sama sa obnoví – na pôvodnú adresu aj s #… (odkazy z úvodu, stránky si # pri štarte mažú).
+// Inak sa NEobnoví (rozpísaný košík, formulár, otvorené okno, nič uložené len v pamäti sa nestratí) – len sa na 4 s ukáže
+// hláška hore (nedá sa na ňu ťuknúť, ťuknutia prejdú pod ňu) a nová verzia sa ukáže pri ďalšom otvorení.
+// window.history / location / navigator si berie hneď na začiatku: smeny.html má vlastnú globálnu premennú „history“.
+(function () {
+  var W = window, L = W.location, H = W.history, N = W.navigator, P = W.performance, D = W.document;
+  if (!N || !('serviceWorker' in N)) return;
+  var st = function () { try { return JSON.stringify(H.state); } catch (er) { return '?'; } };
+  var u0 = L.href, w0 = Date.now(), h0 = H.length, s0 = st(), touched = false;   // w0: aj nástenné hodiny (performance.now v spánku mobilu môže stáť)
+  ['pointerdown', 'mousedown', 'touchstart', 'click', 'keydown', 'input', 'change', 'compositionstart', 'wheel'].forEach(function (t) {
+    W.addEventListener(t, function (ev) { if (ev.isTrusted) touched = true; }, { capture: true, passive: true });
+  });
+  N.serviceWorker.addEventListener('message', function (e) {
+    if (!e.data || e.data.type !== 'cp-nova-verzia') return;
+    var go = false, dw = Date.now() - w0;
+    // história: stránka si len zmazala # (replaceState) = OK; pridala záznam (okno, stôl, rezervácie) = neobnovovať
+    if (!touched && P.now() < 10000 && dw >= 0 && dw < 10000 && N.onLine !== false && H.length === h0 && st() === s0) {
+      try {
+        var S = W.sessionStorage, k = 'cp_nova:' + L.pathname, now = String(Date.now()), last = Number(S.getItem(k)) || 0;
+        if (!(Math.abs(Date.now() - last) < 60000)) { S.setItem(k, now); go = S.getItem(k) === now; }
+      } catch (er) {}
+    }
+    if (go) {
+      try { if (L.href !== u0) H.replaceState(H.state, '', u0); } catch (er) {}
+      L.reload(); return;
+    }
+    if (D.getElementById('cpNova')) return;
+    var b = D.createElement('div');
+    b.id = 'cpNova'; b.setAttribute('role', 'status'); b.setAttribute('aria-live', 'polite');
+    b.style.cssText = 'position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top, 0px));transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;z-index:2147483000;pointer-events:none;padding:6px 12px;border-radius:12px;background:#f5bb16;color:#0a0c0f;font:700 13px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.4)';
+    // do <html>, nie <body> (Objednávky zväčšujú písmo cez zoom tela); text až o chvíľu – čítačka ohlási zmenu živej oblasti
+    D.documentElement.appendChild(b);
+    setTimeout(function () { b.textContent = '🔄 Nová verzia sa ukáže pri ďalšom otvorení'; }, 50);
+    setTimeout(function () { if (b.parentNode) b.parentNode.removeChild(b); }, 4000);
+  });
+  // správy hneď, nie až po načítaní celej stránky (pri addEventListener by inak čakali do DOMContentLoaded)
+  try { if (N.serviceWorker.startMessages) N.serviceWorker.startMessages(); } catch (er) {}
+})();
+</script>
 </head>
 <body>
   <div class="wrap" id="app"><p class="empty">Načítavam…</p></div>
@@ -2883,7 +2925,7 @@
     else if (!loaded && !loadErr) { app.innerHTML = html + '<p class="empty">Načítavam rezervácie…</p>'; return; }
     else html += view === 'cal' ? preBoxHtml() + calHtml() : view === 'sheet' ? preBoxHtml() + sheetHtml() : view === 'play' ? playHtml() : preBoxHtml() + listHtml();
     html += `<p class="empty" style="font-size:12px;margin-top:14px">${env === 'test' ? '🧪 Testovacia časť – sem idú rezervácie z webu, kým je plugin v režime „Test“.' : '🟢 Ostré rezervácie zákazníkov z webu.'} Čo tu pridáš, upravíš alebo zrušíš, sa hneď ukáže na webe (obsadené / voľné časy).</p>
-      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-11-28</footer>`;
+      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-11-30</footer>`;
     if (f) html += formHtml();
     else if (af) html += attrFormHtml();
     else if (tf) html += tblFormHtml();
