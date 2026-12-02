@@ -120,7 +120,7 @@ details.secx[open]>.card{border-top-left-radius:0;border-top-right-radius:0}
 body:has(.login:not(.hide)){overflow:hidden}
 /* mobil na ležato: nižšia hlavička, okná od vrchu, košík menší - nech ostane miesto na obsah */
 @media(max-height:500px){.bar{height:42px}.tabs{padding-bottom:4px}.tabs button{padding:6px}.login{place-items:start center;padding:8px}.login > .card,.login > form{max-height:calc(100dvh - 16px)}.cart-list{max-height:26dvh}}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:20;max-width:90vw}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:20;max-width:90vw;pointer-events:none}
 /* 🕐 (2026-11-26) čas ťuknutím – vždy 24 h (hodina → minúty = hotovo) */
 .tpin{cursor:pointer;caret-color:transparent;font-variant-numeric:tabular-nums}
 .tpov{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center}
@@ -215,7 +215,7 @@ body:has(.login:not(.hide)){overflow:hidden}
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-11-30</div>
+<div style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-11-30b</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -332,6 +332,16 @@ let view = 'order';          // 'order' | 'bill'
 let cat = null;
 let cart = [];               // [{menuId, qty, note}]
 let cartOpen = false;        // košík dole je predvolene zbalený, aby neprekážal pri hľadaní
+// (2026-11-30b) 🛒 rozpísané objednávky stolov (localStorage cp_drafts, pozri draftSave) a objednávky, ktoré sa práve odosielajú
+let draftMem = null, draftLast = '', draftLastAt = 0, draftStoreOk = true;   // načítané rozpísané · čo sa naposledy uložilo pre otvorený stôl a kedy · úložisko funguje
+const DRAFT_MAX = 12 * 3600e3;         // rozpísaná bez zmeny dlhšie ako 12 h = zabudnutá → zahodí sa
+const flying = new Map();              // idStola → {t, c: odosielané riadky, n: poznámka, p} – kým sa odosiela (cartFly / cartLanded)
+const ownOrd = new Map();              // id objednávky / platby / lístka → now(), keď ju odoslalo TOTO zariadenie (draftKeep ju neráta ako „niečo nové na stole“)
+// ownOrd prežije aj znovunačítanie stránky (localStorage cp_own, 12 h) – inak by sa appka po ňom pýtala na vlastnú objednávku.
+// Zlúčenie na novší čas (aj s tým, čo zapísala iná karta appky na tomto zariadení)
+function ownLoad() { try { const o = JSON.parse(localStorage.getItem('cp_own') || 'null'); if (o && typeof o === 'object' && !Array.isArray(o)) Object.keys(o).forEach(k => { if (typeof o[k] === 'number' && Math.abs(Date.now() - o[k]) < 12 * 3600e3 && !(ownOrd.get(k) >= o[k])) ownOrd.set(k, o[k]); }); } catch (e) {} }
+ownLoad();
+const PAGE_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);   // táto inštancia stránky (cp_sent: čo odoslalo iné okno)
 // "Účet stola" (zoznam už objednaného): (2026-10-17) keď ho rozbalíš, ostane rozbalený (aj po zmazaní položky,
 // aj na ďalšom stole) – pamätá sa na zariadení, kým ho sám nezbalíš
 let acctOpen = (() => { try { return JSON.parse(localStorage.getItem('acctOpen')) === true; } catch (e) { return false; } })();
@@ -445,7 +455,9 @@ const auth = firebase.auth(), db = firebase.database();
 // Bez internetu, s rozpísaným košíkom alebo počas platby sa nenačítava – čakajúce zápisy Firebase by sa stratili (pošle ich sám po pripojení)
 window.addEventListener('pageshow', e => {
   if (!e.persisted) return;
-  const draft = cart.length || qForm.name || qForm.time || qForm.note || qfS.name || qfS.table || qfS.time || Object.keys(stPick).length || finishSessionId;
+  draftResync();   // (2026-11-30b) rozpísané z úložiska; košík, ktorý sa medzitým odoslal v inom okne, zmizne
+  // (2026-11-30b) ani počas odosielania (flying) – čakajúci zápis by sa novým načítaním zahodil
+  const draft = cart.length || flying.size || qForm.name || qForm.time || qForm.note || qfS.name || qfS.table || qfS.time || Object.keys(stPick).length || finishSessionId;
   if (isOnline && !draft && !payBusy && !paidNowSaving && !finishingSession && !qcSaving) location.reload(); else safeRender();   // safeRender nechá rozpísanú sumu „Ukončiť“
 });
 // dnešný dátum vo formáte YYYY-MM-DD podľa lokálneho času (nie UTC, ako by dal toISOString())
@@ -1393,7 +1405,7 @@ setInterval(() => {   // pípnutie na bare, keď naplánovaná objednávka "prí
 }, 20000);
 async function laterNow(id) { try { await db.ref('orders/' + id).update({ dueAt: null, novaAt: now() }); } catch (e) { toast('Nepodarilo sa uložiť'); } }
 async function sendOrderLater() {
-  if (!cart.length) return;
+  if (!cartSendable()) return;   // (2026-11-30b) aj počas odosielania predošlej / so zmazanou položkou – ešte pred otázkou na čas
   const d = new Date(now() + 30 * 60e3); d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
   const v = prompt('Na koľkú hodinu pripraviť? (napr. 20:00)\nNa bare sa ukáže 10 minút pred týmto časom.', hhmmOf(d));
   if (v === null) return;
@@ -1401,10 +1413,14 @@ async function sendOrderLater() {
   if (!mt || +mt[1] > 23 || +(mt[2] || 0) > 59) return toast('Zadaj čas, napr. 20:00');
   const t = new Date(now()); t.setHours(+mt[1], +(mt[2] || 0), 0, 0);
   if (t.getTime() < now() - 60e3) t.setDate(t.getDate() + 1);   // čas, ktorý dnes už bol = zajtra (napr. po polnoci)
+  // (2026-11-30b) cez cartFly / cartLanded ako 📤 Na bar (rozpísaná sa počas ukladania neukladá, pri chybe sa nestratí)
+  const fl = cartFly(); if (!fl) return;
+  let r;
+  try { r = await call('POST', '/api/orders', { tableId: fl.t, items: fl.c, note: fl.n, waiter: store.get('waiter', ''), dueAt: t.getTime() }); }
+  catch (e) { cartLanded(fl, false); return; }
   try {
-    await call('POST', '/api/orders', { tableId, items: cart, note: orderNote, waiter: store.get('waiter', ''), dueAt: t.getTime() });
-    const tn = (S.tables.find(x => x.id === tableId) || {}).name || '';
-    cart = []; orderNote = ''; toast(`${tn ? tn + ': ' : ''}na bar o ${hhmmOf(t)} ⏰`); afterSend();
+    const tn = (S.tables.find(x => x.id === fl.t) || {}).name || '';
+    toast(`${tn ? tn + ': ' : ''}na bar o ${hhmmOf(t)} ⏰`); if (cartLanded(fl, true, [r && r.key])) afterSend(); else safeRender();
   } catch (e) {}
 }
 // ---------- 🚫 Vypredané (2026-10-19) ----------
@@ -1701,6 +1717,7 @@ function connect() {
     isOnline = !!s.val(); clearTimeout(offlineTimer);
     if (isOnline) showOfflineBar(false);
     else offlineTimer = setTimeout(() => { if (!isOnline) showOfflineBar(true); }, 4000);
+    if (flying.size) safeRender();   // (2026-11-30b) pás nad košíkom: „Odosiela sa…“ / „Čaká na internet…“
     // nové spojenie = nové meranie, ale rovnakú hodnotu Firebase nenahlási (uspaný tablet so správnymi hodinami): vtedy platí tá posledná
     if (isOnline && serverOffset === null && lastOffset !== null) setTimeout(() => { if (isOnline && serverOffset === null) setServerOffset(lastOffset); }, 1000);
   });
@@ -2088,7 +2105,8 @@ function visibleTables(keepId) {
   const alive = S.tables.filter(t => tempTableAlive(t) || t.id === keepId);
   const h = hiddenGroupSet();
   if (!h.size) return alive;
-  return alive.filter(t => !h.has(t.group || '') || t.id === keepId || tableOrders(t.id).length);
+  // (2026-11-30b) aj stôl zo skrytej skupiny s rozpísanou objednávkou na tomto zariadení (inak by sa k nej nedalo dostať)
+  return alive.filter(t => !h.has(t.group || '') || t.id === keepId || tableOrders(t.id).length || flying.has(t.id) || draftCount(t.id) > 0);
 }
 // ---------- dočasné stoly (2026-10-16) ----------
 // Čašník pridá "➕ Dočasný stôl" (napr. stolička navyše, partia na terase). Ukazuje sa, kým má otvorený účet
@@ -2168,17 +2186,23 @@ async function setUiFeature(k, on) {
   // (2026-11-24) hneď aj v S – dve rýchle zmeny za sebou si tak neprepíšu zoznam vypnutých
   try { await call('PUT', '/api/access', { uiOff: [...off] }); S.access = { ...(S.access || {}), uiOff: [...off] }; toast(on ? 'Zapnuté ✓' : 'Vypnuté'); } finally { render(); }
 }
-function tempTableAlive(t) {
+function tempTableAliveBase(t) {
   if (!t.temp) return true;
   if (tableOrders(t.id).length || tableTickets(t.id).length || S.sessions.some(s => s.tableId === t.id)) return true;
   if (tempGone[t.id]) return false;   // zmazaný omylom pridaný (prázdny) dočasný stôl
   const used = S.orders.some(o => o.tableId === t.id);
   return !used && now() - (t.createdAt || 0) < 3 * 3600e3;
 }
+// (2026-11-30b) kým má dočasný stôl na tomto zariadení rozpísanú objednávku (alebo sa práve odosiela), nezmizne – inak by sa k nej
+// nedalo dostať. Ostatné zariadenia ho nevidia (rozpísaná je len tu) → dlaždica to povie (tempOnlyDraft), nech sa nezamení s novým
+function tempTableAlive(t) { return tempTableAliveBase(t) || (!!t.temp && (flying.has(t.id) || draftCount(t.id) > 0)); }
+const tempOnlyDraft = t => !!t.temp && !tempTableAliveBase(t);
 let addingTemp = false;
 async function addTempTable() {
   if (addingTemp) return;
-  const taken = new Set(S.tables.filter(tempTableAlive).map(t => t.name));
+  // (2026-11-30b) obsadené sú mená VŠETKÝCH dočasných stolov, kým ich vedúci (prune) nezmaže – aj zaplatených: iný mobil môže taký
+  // stôl držať kvôli rozpísanej objednávke (tempTableAlive) a dva stoly „D1“ by sa dali zameniť
+  const taken = new Set(S.tables.filter(t => t.temp).map(t => t.name));
   let n = 1; while (taken.has('D' + n)) n++;
   const name = prompt('Názov dočasného stola (po zaplatení zmizne):', 'D' + n);
   if (name === null) return;
@@ -2197,11 +2221,15 @@ async function delTempTable(id) {
   const t = S.tables.find(x => x.id === id); if (!t || !t.temp) return;
   if (tableOrders(id).length || S.sessions.some(s => s.tableId === id)) return toast('Stôl má otvorený účet alebo hru – najprv zaplať / presuň účet');
   if (tableTickets(id).length) return toast('💶 ' + TEMP_TK_TXT);
-  if (!confirm(`Zmazať dočasný stôl ${t.name}?`)) return;
+  if (flying.has(id)) return toast('⏳ Objednávka sa ešte odosiela…');
+  // (2026-11-30b) zmazaním stola zmizne aj jeho rozpísaná objednávka – nech to čašník vie vopred
+  const dn = tableId === id ? cart.reduce((a, c) => a + c.qty, 0) : draftCount(id);
+  if (!confirm(`Zmazať dočasný stôl ${t.name}?${dn ? `\n\nZmaže sa aj rozpísaná objednávka v košíku (${dn} ks).` : ''}`)) return;
   try {
     if (isManager) await db.ref('tables/' + id).remove();
     else await db.ref('meta/tempGone/' + id).set(now());   // čašník stoly mazať nesmie → stôl sa len skryje
-    if (tableId === id) { tableId = null; tblModal = null; cart = []; }
+    draftPut(id, null);
+    if (tableId === id) { tableId = null; tblModal = null; cart = []; orderNote = ''; }
     toast(`Dočasný stôl ${t.name} zmazaný`); render();
   } catch (e) { toast('Nepodarilo sa zmazať'); }
 }
@@ -2244,18 +2272,22 @@ function tableTile(t) {
   const st = os.some(o => o.status === 'hotova') ? '<span class="pill p-hotova">Hotové</span>'
            : os.some(o => o.status === 'nova') ? '<span class="pill p-nova">Na bare</span>' : '';
   const busy = os.length || games, tk = tableTickets(t.id).length;
+  // (2026-11-30b) 🛒 rozpísaná objednávka; dočasný stôl, ktorý drží len ona, ostatné mobily už nevidia (nezameniť s novým rovnakého mena)
+  const dr = draftTag(t.id) + (tempOnlyDraft(t) ? '<small class="muted">len na tomto mobile (kvôli rozpísanej)</small>' : '');
   return `<button class="tbl ttile ${busy ? 'busy' : ''}" style="${t.color ? `border-left:6px solid ${t.color};` : ''}${!busy && res.soon ? 'border-color:var(--warn);' : ''}" onclick="openTable('${t.id}')">
-    <b>${esc(t.name)}</b>${guestOf(t.id) ? `<small style="font-weight:700">👤 ${esc(guestOf(t.id))}</small>` : ''}${isStaffTable(t.id) ? `<small style="font-weight:800;color:var(--accent)">👤 zamestnanec${staffNameOf(t.id) ? ' ' + esc(staffNameOf(t.id)) : ''}</small>` : ''}${os.length ? `<small>${eur(sumOrders(os))}</small>${lastOrderTag(os)}${st}` : (games || res.html || tk ? '' : '<small>voľný</small>')}${games}${res.html}${tk ? `<span class="pill p-hotova">💶 zaplatené na bare${tk > 1 ? ': ' + tk : ''}</span>` : ''}</button>`;
+    <b>${esc(t.name)}</b>${guestOf(t.id) ? `<small style="font-weight:700">👤 ${esc(guestOf(t.id))}</small>` : ''}${isStaffTable(t.id) ? `<small style="font-weight:800;color:var(--accent)">👤 zamestnanec${staffNameOf(t.id) ? ' ' + esc(staffNameOf(t.id)) : ''}</small>` : ''}${os.length ? `<small>${eur(sumOrders(os))}</small>${lastOrderTag(os)}${st}` : (games || res.html || tk || dr ? '' : '<small>voľný</small>')}${games}${res.html}${tk ? `<span class="pill p-hotova">💶 zaplatené na bare${tk > 1 ? ': ' + tk : ''}</span>` : ''}${dr}</button>`;
 }
 // (2026-10-16) prepínač "Len obsadené" na Stoloch – pamätá sa na zariadení
 let onlyBusy = store.get('onlyBusy', false) === true;
 const tableIsBusy = t => tableOrders(t.id).length > 0 || tableTickets(t.id).length > 0 || S.sessions.some(s => s.tableId === t.id);
 function toggleOnlyBusy() { onlyBusy = !onlyBusy; store.set('onlyBusy', onlyBusy); render(); }
 function renderTables() {
+  const orph = draftOrphans();   // (2026-11-30b) rozpísaná zo zmazaného stola – ešte pred dlaždicami (môže ju presunúť za účtom)
   const groups = {};
   const allVisible = visibleTables();
   const busyOnly = onlyBusy && uiOn('onlyBusy');
-  const tables = busyOnly ? allVisible.filter(tableIsBusy) : allVisible;   // bez stolov zo skrytých skupín
+  // bez stolov zo skrytých skupín; (2026-11-30b) pri „Len obsadené“ aj stoly s rozpísanou objednávkou (nech sa na ňu nezabudne)
+  const tables = busyOnly ? allVisible.filter(t => tableIsBusy(t) || flying.has(t.id) || draftCount(t.id) > 0) : allVisible;
   const hidden = hiddenGroupSet();
   tables.forEach(t => { const g = t.group || ''; (groups[g] = groups[g] || []).push(t); });
   const names = sortGroups(Object.keys(groups).filter(g => g));
@@ -2284,7 +2316,7 @@ function renderTables() {
     <p class="muted" style="font-size:12px;margin:4px 0 8px">Nové platby sa teraz zapisujú pod tento deň, nie pod dnešný.</p>
     <button class="btn ghost" style="width:auto" onclick="clearBizDay()">Späť na dnes (auto)</button>
   </div>` : '';
-  $('#app').innerHTML = readyBanner() + bizDayBanner + topRow + quickCashBlock() + paidNowTile() + (S.tables.length
+  $('#app').innerHTML = readyBanner() + bizDayBanner + orph + topRow + quickCashBlock() + paidNowTile() + (S.tables.length
     ? (busyOnly && !tables.length ? '<div class="empty">Žiadny stôl nie je obsadený 👍<br><button class="btn ghost" style="width:auto;margin-top:10px" onclick="toggleOnlyBusy()">Ukázať všetky stoly</button></div>' : html)
     : '<div class="empty">Zatiaľ žiadne stoly. Pridajte ich v Nastaveniach.</div>');
 }
@@ -2293,7 +2325,7 @@ function paidNowTile() {
   if (!uiOn('paidNow')) return '';
   const n = open().filter(o => isTicket(o) && o.status !== 'vydana' && !tkOld(o)).length;
   return `<div class="grid tgrid" style="margin-bottom:6px"><button class="tbl ttile" style="border:2px solid var(--ok);background:var(--okbg)" onclick="openTable(PN_ID)">
-    <b>${PN_NAME}</b><small>zákazník zaplatí hneď, bar to pripraví</small>${n ? `<span class="pill p-hotova">🍸 na bare: ${n}</span>` : ''}</button></div>`;
+    <b>${PN_NAME}</b><small>zákazník zaplatí hneď, bar to pripraví</small>${n ? `<span class="pill p-hotova">🍸 na bare: ${n}</span>` : ''}${draftTag(PN_ID)}</button></div>`;
 }
 // Rýchla platba - keď treba len zapísať sumu do tržby (do kasy), bez toho aby sa rozpisovalo ku ktorému
 // stolu alebo položke menu patrí (napr. rýchly hotovostný predaj mimo bežnej objednávky).
@@ -2999,7 +3031,27 @@ function shiftHist(n) { histDate = new Date(histDate.getFullYear(), histDate.get
 let tblModal = null;    // okienko na obrazovke stola: 'attr' | 'res' | 'move' | null
 let addToBar = false;   // režim "pridávam k objednávke, ktorá je ešte na bare"
 function startAddToBar() { addToBar = true; render(); const c = $('#cats') || $('#q'); if (c) { const head = document.querySelector('header'); window.scrollTo({ top: c.getBoundingClientRect().top + window.scrollY - (head ? head.offsetHeight : 0) - 8, behavior: 'smooth' }); } }
-function openTable(id) { if (id === PN_ID) { if (!uiOn('paidNow')) return; pnMode = ''; pnTable = ''; pnName = ''; pnSec = ''; movePickGroup = null; } tableId = id; view = 'order'; moveOrderId = null; tblModal = null; addToBar = false; cart = []; orderNote = ''; cat = null; q = ''; addAttrToTableOpen = false; render(); scrollTo(0, 0); }
+function openTable(id) {
+  draftSave();   // (2026-11-30b) košík stola, z ktorého sa odchádza (keby ešte nebol uložený)
+  if (id === PN_ID && !uiOn('paidNow')) return;
+  // (2026-11-30b) 🛒 rozpísaná objednávka tohto stola (aj po odchode / znovunačítaní); keď sa na stole medzitým niečo dialo,
+  // je stará alebo účet presunuli inam, najprv otázka (draftKeep) – ešte pred zmenou tableId (košík predošlého stola sa nesmie
+  // uložiť pod tento). Čo sa práve odosiela (flying), je zvlášť – pás nad košíkom.
+  let d = draftGet(id, true);
+  if (d) {
+    const k = draftKeep(id, d);
+    if (typeof k === 'string') { ownMark(d.o, d.t); draftMove(id, k); return openTable(k); }   // čašník potvrdil: ide za presunutým účtom (ten nie je „nový“ na cieľovom stole, jeho cudzie ➕ po rozpísaní áno)
+    if (!k) { draftPut(id, null); toast(`🗑 Rozpísaná objednávka zahodená (${draftTxt(d.c)})`); d = null; }
+  }
+  if (id === PN_ID) { pnMode = ''; pnTable = ''; pnName = ''; pnSec = ''; movePickGroup = null; }
+  tableId = id; view = 'order'; moveOrderId = null; tblModal = null; addToBar = false;
+  cart = d ? d.c : []; orderNote = d ? d.n : '';
+  if (id === PN_ID && d && Array.isArray(d.p)) pnFromDraft(d.p);   // 💶 Zaplatené hneď: aj „kam to doniesť“
+  draftLast = draftKey() || ''; draftLastAt = d ? d.t : 0;   // načítané sa neukladá znova – t ostane čas poslednej skutočnej zmeny
+  cat = null; q = ''; addAttrToTableOpen = false; render(); scrollTo(0, 0);
+  if (flying.has(id)) toast('⏳ Predošlá objednávka tohto stola sa ešte odosiela…');
+  else if (d) toast(`🛒 Rozpísaná objednávka je späť (${d.c.reduce((a, c) => a + c.qty, 0)} ks)`);
+}
 
 // Atrakcie priamo z účtu stola - fyzicky pridáš atrakciu (napr. ping-pong) na tento stôl, s voľbou času
 // (teraz, alebo vlastný čas, ak sa zabudlo zapísať pri štarte), a potom ju tu vieš aj ukončiť/zrušiť.
@@ -3249,7 +3301,7 @@ function renderPaidNow() {
     ${pnMode === 'table' ? (dt ? `<div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px"><span style="font-size:17px">🍽 <b>${esc(dt.name)}</b>${guestOf(dt.id) ? ' · 👤 ' + esc(guestOf(dt.id)) : ''}${isStaffTable(dt.id) ? ' · 👤 zamestnanecký účet (zľava, mimo tržby)' : ''}</span>
         <button class="btn ghost" style="width:auto;padding:6px 12px" onclick="pnTable='';movePickGroup=null;render()">Zmeniť stôl</button></div>`
       : tablePickHtml(visibleTables(), '', 'pnPickTable')) : ''}
-    ${pnMode === 'name' ? `<input id="pnName" placeholder="Meno (napr. Peter)" maxlength="30" value="${esc(pnName)}" oninput="pnName=this.value" onkeydown="if(event.key==='Enter')this.blur()" style="margin-top:10px">` : ''}
+    ${pnMode === 'name' ? `<input id="pnName" placeholder="Meno (napr. Peter)" maxlength="30" value="${esc(pnName)}" oninput="pnName=this.value;draftSave()" onkeydown="if(event.key==='Enter')this.blur()" style="margin-top:10px">` : ''}
     ${secs.length && pnMode !== 'table' ? `<div style="margin-top:10px"><small class="muted">📍 Pre koho? (nepovinné – v Uzávierke sa ukáže zvlášť)</small>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${secs.map((s, i) => `<button class="btn ${pnSec === s.n ? 'ok' : 'ghost'}" style="width:auto;padding:9px 12px;font-size:15px" onclick="pnPickSec(${i})">${pnSec === s.n ? '✓ ' : ''}📍 ${esc(s.n)}</button>`).join('')}</div></div>` : ''}
   </div>`;
@@ -3817,6 +3869,318 @@ function acctPlusOne(name, price) {
   toast(`+1 ${mi.name} v košíku – odošli na bar`);
 }
 
+// ---------- (2026-11-30b) 🛒 rozpísaná objednávka sa pamätá pre každý stôl zvlášť ----------
+// Želanie majiteľa: „keď objednávam stolík a odídem a vrátim sa, objednávka tam už nie je – nech tam ostane, kým ju nezruším“.
+// Košík stola sa po každej zmene uloží na TOMTO zariadení (localStorage cp_drafts = {idStola: {c: riadky košíka, n: poznámka
+// k objednávke, t: now() poslednej skutočnej zmeny, o: id otvorených objednávok stola v tom čase, p: [pnMode, pnTable, pnName, pnSec]
+// pri 💶 Zaplatené hneď}}) a pri otvorení stola sa vráti – aj po odchode na iný stôl / do inej záložky alebo appky, aj po
+// znovunačítaní stránky. Zmizne odoslaním (📤 / 📝 / ➕ / ⏰ / 💶), tlačidlom 🗑 Zrušiť v rozbalenom košíku, zmazaním dočasného
+// stola, pri zaplatení celého účtu (otázka), alebo sama po 12 h bez zmeny (DRAFT_MAX). Pri presune účtu ide s ním.
+// Stoly s ňou majú na Stoloch „🛒 N ks neodoslané · čas“. Pri otvorení stola sa appka najprv opýta (draftKeep), keď sa na
+// stole medzitým niečo dialo (objednávka / doplnenie ➕ / platba z iného zariadenia, účet presunutý inam), keď je stará rozpísaná
+// na voľnom stole (45 min), alebo keď je 💶 staršia ako 15 min – inak by šla na bar 2× alebo by noví hostia dostali cudzie.
+// ODOSIELANIE: odosielané riadky sa z košíka hneď ODDELIA (cartFly → flying) – košík je prázdny a čo čašník ťukne potom, je nová
+// rozpísaná objednávka (nič sa nestratí ani nepošle 2×). Nad košíkom pás „⏳ Odosiela sa…“ (bez internetu „Čaká na internet…“),
+// ďalšie odoslanie toho stola až po ňom. Odosielané sa NEUKLADÁ: keby sa appka zavrela uprostred (napr. bez internetu čaká), po
+// otvorení by inak ponúkla už odoslané znova → 2× na bare (vedome: vtedy sa tá jedna objednávka stratí ako predtým). Keď
+// odoslanie zlyhá, riadky sa vrátia do košíka stola (za to, čo medzitým pribudlo). Iné okno appky (objednavky-test.html má
+// rovnaké úložisko) alebo stará stránka z pamäte prehliadača s presne tým istým košíkom ho po odoslaní zahodí (cp_sent, draftResync).
+// riadky košíka z úložiska: len tie s položkou a počtom (starý / poškodený záznam appku nezhodí)
+function draftLines(c) { return (Array.isArray(c) ? c : []).filter(x => x && typeof x === 'object' && typeof x.menuId === 'string' && x.menuId && typeof x.qty === 'number' && x.qty >= 1 && x.qty < 1e4); }
+// čo je v rozpísanej (do otázok a hlášok): „2× Pivo 0,5, 1× Kofola“
+function draftTxt(c) { const a = (c || []).map(x => `${x.qty}× ${(S.menu.find(m => m.id === x.menuId) || {}).name || '?'}`); return a.slice(0, 4).join(', ') + (a.length > 4 ? '…' : ''); }
+// 💶 „kam to doniesť“ z rozpísanej / odosielanej (p = [pnMode, pnTable, pnName, pnSec])
+function pnFromDraft(p) { const s = v => typeof v === 'string' ? v : ''; pnMode = ['table', 'name'].includes(p[0]) ? p[0] : ''; pnTable = pnMode === 'table' ? s(p[1]) : ''; pnName = pnMode === 'name' ? s(p[2]).slice(0, 30) : ''; pnSec = pnMode === 'table' ? '' : s(p[3]); }
+function pnWhere(p) { return p[0] === 'table' ? '🍽 ' + ((S.tables.find(x => x.id === p[1]) || {}).name || 'stôl') : p[0] === 'name' ? '👤 ' + (p[2] || '') : '🙋 vyzdvihne si na bare' + (p[3] ? ' · 📍 ' + p[3] : ''); }
+// zápis do úložiska; keď nejde (plné / zakázané), rozpísané ostanú aspoň v pamäti tejto stránky – raz upozorniť
+function draftWrite(d) {
+  try { if (Object.keys(d).length) localStorage.setItem('cp_drafts', JSON.stringify(d)); else localStorage.removeItem('cp_drafts'); draftStoreOk = true; return; } catch (e) {}
+  if (draftStoreOk) toast('⚠ Rozpísané objednávky sa na tomto zariadení nedajú uložiť – po zatvorení appky by sa stratili');
+  draftStoreOk = false;
+}
+function draftAll() {
+  if (!draftMem) {
+    let raw = null; try { raw = JSON.parse(localStorage.getItem('cp_drafts') || 'null'); } catch (e) {}
+    draftMem = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) Object.keys(raw).forEach(id => {
+      const v = raw[id], c = v && typeof v === 'object' ? draftLines(v.c) : [];
+      if (c.length && typeof v.t === 'number') draftMem[id] = { c, n: typeof v.n === 'string' ? v.n : '', t: v.t,
+        ...(Array.isArray(v.o) ? { o: v.o.filter(x => typeof x === 'string').slice(0, 20) } : {}), ...(Array.isArray(v.p) ? { p: v.p } : {}) };
+    });
+  }
+  // zabudnutá (12 h bez zmeny) → preč aj z úložiska. Len so známym časom servera: zlé alebo práve opravené hodiny tabletu
+  // by inak zmazali platné (rovnako ako inde v appke – podľa hodín zariadenia sa nič nemaže)
+  const t = now(), old = serverOffset === null ? [] : Object.keys(draftMem).filter(id => t - draftMem[id].t > DRAFT_MAX);
+  if (old.length) { old.forEach(id => { delete draftMem[id]; }); draftWrite(draftMem); }
+  return draftMem;
+}
+// rozpísaná objednávka stola ako kópia (košík sa mení na mieste); fresh = znova z úložiska (iná karta appky mohla zapísať)
+function draftGet(id, fresh) { if (fresh && draftStoreOk) draftMem = null; const v = id ? draftAll()[id] : null; return v ? JSON.parse(JSON.stringify(v)) : null; }
+function draftCount(id) { const v = draftAll()[id]; return v ? v.c.reduce((a, c) => a + c.qty, 0) : 0; }
+function draftPut(id, v) {
+  if (!id) return;
+  if (draftStoreOk) draftMem = null;
+  const d = draftAll();   // čerstvo z úložiska – nech sa neprepíše, čo medzitým uložila iná karta
+  if (v && v.c && v.c.length) d[id] = v;
+  else if (d[id]) delete d[id];
+  else return;
+  draftWrite(d);
+}
+// stav otvoreného stola ako text – podľa neho sa pozná, či sa niečo zmenilo
+function draftKey() { try { return JSON.stringify([tableId, cart, orderNote || '', tableId === PN_ID ? [pnMode, pnTable, pnName, pnSec] : 0]); } catch (e) { return null; } }
+// uloží košík otvoreného stola – pri každom prekreslení košíka, písaní poznámky / mena a pri odchode zo stránky;
+// do úložiska len pri zmene (t = čas poslednej skutočnej zmeny). Prázdny košík = rozpísaná objednávka stola sa zmaže.
+function draftSave() {
+  if (!tableId) return;
+  const key = draftKey(); if (key === null || key === draftLast) return;
+  draftLast = key; draftLastAt = now();
+  const [id, c, n, p] = JSON.parse(key);
+  draftPut(id, c.length ? { c, n, t: draftLastAt, ...(id !== PN_ID ? { o: tableOrders(id).map(o => o.id).slice(0, 20) } : {}), ...(p ? { p } : {}) } : null);
+}
+// zápis tohto zariadenia (odoslanie, vlastný presun účtu / rozpísanej za účtom): kľúče do ownOrd aj do úložiska (staršie ako 12 h preč).
+// at = odkedy je objednávka „naša“ (pri presune za účtom čas rozpísanej – cudzie ➕ k nej neskôr sa ukáže); neskorší čas sa nikdy neznižuje.
+// Pred zápisom zlúčiť s úložiskom – iná karta appky mohla medzitým zapísať svoje
+function ownMark(keys, at) {
+  const t = now(), m = typeof at === 'number' ? at : t;
+  (keys || []).forEach(k => {
+    if (!k || ownOrd.get(k) >= m) return;
+    // s časom rozpísanej: cudzia objednávka vytvorená až po ňom (do účtu „o“ sa dostala neskôr) nie je „naša“ – appka sa na ňu opýta
+    if (typeof at === 'number') { const o = S.orders.find(x => x.id === k); if (o && (o.createdAt || 0) > m) return; }
+    ownOrd.set(k, m);
+  });
+  ownLoad();
+  try { const o = {}; ownOrd.forEach((v, k) => { if (Math.abs(t - v) < DRAFT_MAX) o[k] = v; }); localStorage.setItem('cp_own', JSON.stringify(o)); } catch (e) {}
+}
+// čo sa na stole dialo od času t rozpísanej a NEPOSLALO to toto zariadenie (ownOrd): nové objednávky / ➕ doplnenia / lístky 💶, platby
+function draftNews(id, t) {
+  const when = o => Math.max(o.createdAt || 0, o.addedAt || 0);   // aj ➕ doplnenie objednávky na bare (addedAt)
+  const mine = o => ownOrd.has(o.id) && (o.addedAt || 0) <= ownOrd.get(o.id);   // naše; cudzie ➕ k nej po našom zápise už nie
+  return {
+    news: S.orders.filter(o => o.status !== 'zaplatena' && (o.paidIn ? o.dest === id : o.tableId === id) && when(o) > t && !mine(o)).sort((a, b) => when(a) - when(b)),
+    paid: S.orders.filter(o => o.status === 'zaplatena' && o.tableId === id && (o.paidAt || 0) > t && !ownOrd.has(o.id))
+  };
+}
+// pri otvorení stola: nie je rozpísaná od predošlých hostí, nebola medzitým poslaná inde, nepatrí k účtu, ktorý presunuli?
+// true = nechať, false = zahodiť, id iného stola = účet presunuli tam → rozpísaná ide za ním
+function draftKeep(id, d) {
+  if (flying.has(id)) return true;   // čo vzniklo počas odosielania, je z tohto zariadenia (cartFly rozpísanú pri štarte zmazal)
+  const at = hhmmOf(d.t), what = draftTxt(d.c);
+  let ask = '';
+  if (id === PN_ID) {   // 💶 je ako pult – po sebe idú rôzni zákazníci
+    if (now() - d.t < 15 * 60e3) return true;
+    ask = `💶 Rozpísaná objednávka z ${at} (${what}${d.p ? ' · ' + pnWhere(d.p) : ''}) – pokračovať v nej?\n\n(Zrušiť = zahodiť – nový zákazník)`;
+  } else {
+    const its = (o, pl) => { const a = (o.items || []).filter(i => !pl || i.plus > 0); return a.slice(0, 4).map(i => `${pl ? i.plus : i.qty}× ${i.name}`).join(', ') + (a.length > 4 ? '…' : ''); };
+    const { news, paid } = draftNews(id, d.t);
+    const open = tableOrders(id).length;
+    if (news.length || paid.length) {
+      const lines = news.slice(0, 3).map(o => (o.createdAt || 0) > d.t ? `#${o.no} o ${hhmmOf(o.createdAt)} (${its(o)})` : `#${o.no} doplnené o ${hhmmOf(o.addedAt)} (+${its(o, true)})`);
+      if (news.length > 3) lines.push(`a ďalšie (${news.length - 3})`);
+      if (paid.length) lines.push(`zaplatené o ${hhmmOf(Math.max(...paid.map(o => o.paidAt)))}`);
+      ask = `🛒 Rozpísaná objednávka z ${at} nie je odoslaná: ${what}.\n\nOdvtedy na stole: ${lines.join('; ')}.\n\nNechať ju v košíku?\n(Zrušiť = zahodiť – už je odoslaná alebo je od predošlých hostí)`;
+    } else if (!open && Array.isArray(d.o) && d.o.length) {
+      // účet stola z času rozpísania tu už nie je (vlastné zmeny účtu ho prepisujú – draftReacct): celý je teraz nezaplatený na
+      // JEDNOM inom stole → presadli sa (iné zariadenie presunulo účet) → ponúknuť presun; inak zaplatený / zrušený / rozdelený inde
+      const st = S.orders.filter(o => d.o.includes(o.id) && o.status !== 'zaplatena' && !o.paidIn);
+      const to = st.length && st.every(o => o.tableId && o.tableId !== id && o.tableId === st[0].tableId) ? S.tables.find(t => t.id === st[0].tableId) : null;
+      const nos = st.slice(0, 3).map(o => '#' + o.no).join(', ');
+      if (to) {
+        if (confirm(`🛒 Účet tohto stola (${nos}) je teraz na ${to.name} – presadli si sa? Rozpísaná objednávka z ${at} nie je odoslaná: ${what}.\n\nPresunúť ju na ${to.name}?\n(Zrušiť = nechať ju na tomto stole)`)) return to.id;
+        delete d.o; d.t = now(); draftPut(id, d); return true;
+      }
+      ask = `🛒 Účet stola z času rozpísania (${at}) tu už nie je – zaplatili, presunuli alebo zrušili ho inde. Rozpísaná objednávka nie je odoslaná: ${what}.\n\nJe ešte aktuálna?\n(Zrušiť = zahodiť – od predošlých hostí)`;
+    }
+    if (!ask) {
+      // voľný stôl a rozpísaná dlho bez zmeny → mohla ostať omylom alebo od hostí, ktorí odišli bez objednávky
+      if (open || serverOffset === null || now() - d.t < 45 * 60e3) return true;
+      ask = `🛒 Na voľnom stole je rozpísaná objednávka z ${at}: ${what} – nie je odoslaná.\n\nJe ešte aktuálna?\n(Zrušiť = zahodiť – omylom alebo od predošlých hostí)`;
+    }
+  }
+  if (!confirm(ask)) return false;
+  d.t = now(); if (id !== PN_ID) d.o = tableOrders(id).map(o => o.id).slice(0, 20);   // nechať: ďalšie otvorenie sa na to isté už nepýta
+  draftPut(id, d);
+  return true;
+}
+// celý účet stola je zaplatený: neodoslaná rozpísaná by sa ponúkla ďalším hosťom → opýtať sa (OK = zahodiť)
+function draftOnClose(id) {
+  if (!id) return;
+  const here = tableId === id, c = here ? cart : ((draftGet(id, true) || {}).c || []);
+  if (!c.length) return;
+  const tn = (S.tables.find(x => x.id === id) || {}).name || 'Stôl';
+  if (confirm(`🛒 ${tn} je zaplatený, ale v košíku ostala NEODOSLANÁ objednávka (nie je v účte): ${draftTxt(c)}.\n\nZahodiť ju? (hostia odchádzajú)\n(Zrušiť = nechať ju v košíku ${tn})`)) {
+    draftPut(id, null); if (here) { cart = []; orderNote = ''; draftLast = ''; }
+  } else draftTouch(id, true);   // nechať: účet je zaplatený (prázdny) – pri otvorení stola sa už nepýta znova
+}
+// účet stola pre rozpísanú (o): otvorené objednávky okrem práve zrušených / presunutých / zaplatených (gone = zoznam id, true = všetky)
+// – živá aktualizácia z Firebase môže prísť až po skončení zápisu
+const draftAcct = (id, gone) => gone === true ? [] : tableOrders(id).map(o => o.id).filter(x => !(gone || []).includes(x)).slice(0, 20);
+// vlastná akcia na stole z tohto zariadenia (čiastočná platba; „nechať“ pri zaplatení): rozpísaná ostáva platná – čas sa posunie,
+// nech sa pri ďalšom otvorení stola appka nepýta na vlastnú platbu
+function draftTouch(id, gone) {
+  const d = draftGet(id, true); if (!d) return;
+  d.t = now(); if (id !== PN_ID) d.o = draftAcct(id, gone);
+  draftPut(id, d);
+  if (tableId === id) draftLastAt = d.t;
+}
+// vlastná zmena účtu stola z tohto zariadenia (prepísanie / zrušenie objednávky, odobratie položky, zmazanie účtu): rozpísaná si
+// pamätá nový účet (bez posunu času) – inak by sa pri návrate pýtala „účet tu už nie je / je na B2“ na niečo, čo urobil sám čašník.
+// O chvíľu (setTimeout), nech už je v S.orders aj zmena, ktorú Firebase ohlási až po zápise
+function draftReacct(id, gone) {
+  if (!id || id === PN_ID) return;
+  setTimeout(() => { const d = draftGet(id, true); if (!d) return; d.o = draftAcct(id, gone); draftPut(id, d); }, 0);
+}
+// rozpísaná objednávka stola, ktorý už neexistuje (dočasný stôl zmazal vedúci / prune): karta na Stoloch s obsahom (nech nezmizne
+// potichu). Keď je celý jej účet (o) teraz na JEDNOM inom stole, tlačidlo „➡ Presunúť na B1“; inak len kde je účet a 🗑 Zahodiť.
+// Nič sa nemení pri prekresľovaní – len na ťuknutie (s čerstvými údajmi)
+function draftOrphanTo(d) {
+  const st = Array.isArray(d.o) ? S.orders.filter(o => d.o.includes(o.id) && o.status !== 'zaplatena' && !o.paidIn) : [];
+  const ids = [...new Set(st.map(o => o.tableId))].filter(x => S.tables.some(t => t.id === x));
+  return { one: st.length && ids.length === 1 && st.every(o => o.tableId === ids[0]) ? ids[0] : null, names: ids.map(x => S.tables.find(t => t.id === x).name) };
+}
+function draftOrphans() {
+  if (!S.tables.length) return '';
+  return Object.keys(draftAll()).filter(id => id !== PN_ID && !flying.has(id) && !S.tables.some(t => t.id === id)).map(id => {
+    const d = draftGet(id), w = draftOrphanTo(d), to = w.one && S.tables.find(t => t.id === w.one);
+    return `<div class="card" style="margin-bottom:10px;border-color:var(--warn);background:var(--warnbg);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="flex:1;min-width:200px;font-size:14px">🛒 <b>Rozpísaná objednávka zo stola, ktorý už neexistuje</b> (${hhmmOf(d.t)}): ${esc(draftTxt(d.c))}<br><small class="muted">${w.names.length ? `Účet toho stola je teraz na: ${esc(w.names.join(', '))}.` : 'Naťukaj ju na správny stôl a túto zahoď.'}</small></span>
+      ${to ? `<button class="btn ok" style="width:auto;padding:8px 12px" onclick="draftOrphanMove('${esc(id)}')">➡ Presunúť na ${esc(to.name)}</button>` : ''}
+      <button class="del" style="width:auto;padding:8px 12px" onclick="draftDrop('${esc(id)}')">🗑 Zahodiť</button></div>`;
+  }).join('');
+}
+function draftOrphanMove(id) {
+  const d = draftGet(id, true); if (!d) return render();
+  const to = draftOrphanTo(d).one; if (!to) { toast('Účet toho stola už nie je na jednom stole – rozpísanú naťukaj na správny stôl'); return render(); }
+  ownMark(d.o, d.t); draftMove(id, to); openTable(to);   // presunutý účet nie je „nový“ na cieľovom stole (jeho cudzie ➕ po rozpísaní áno)
+}
+function draftDrop(id) {
+  const d = draftGet(id); if (!d) return;
+  if (!confirm(`🗑 Zahodiť rozpísanú objednávku (${draftTxt(d.c)})?`)) return;
+  draftPut(id, null); render();
+}
+// značka na dlaždici stola (a 💶 Zaplatené hneď): práve sa odosiela / rozpísaná, ešte neodoslaná (od kedy)
+function draftTag(id) {
+  const v = draftAll()[id], n = v ? v.c.reduce((a, c) => a + c.qty, 0) : 0;
+  return (flying.has(id) ? '<span class="pill" style="background:var(--line);color:var(--ink)">⏳ odosiela sa…</span>' : '')
+    + (n ? `<span class="pill" style="background:var(--warnbg);color:var(--warn)">🛒 ${n} ks neodoslané · ${hhmmOf(v.t)}</span>` : '');
+}
+// ↔ presun účtu na iný stôl: rozpísaná objednávka ide s ním (keď tam už nejaká bola, spoja sa)
+function draftMove(from, to) {
+  if (!from || !to || from === to) return;
+  const a = draftGet(from, true); if (!a) return;
+  const b = draftGet(to);
+  // čas staršej (nech draftKeep na novom stole vidí, čo sa tam medzitým dialo) a účet oboch stolov
+  draftPut(to, { c: b ? b.c.concat(a.c) : a.c, n: [b && b.n, a.n].filter(Boolean).join(' · '), t: b ? Math.min(a.t, b.t) : a.t,
+    o: [...new Set([...(b && b.o || []), ...(a.o || []), ...tableOrders(to).map(o => o.id)])].slice(0, 20) });
+  draftPut(from, null);
+}
+// položka, ktorú medzitým zmazali z menu (rozpísaná žije dlhšie): pri odoslaní by potichu vypadla → najprv ju odstrániť
+function cartHasGone() {
+  if (!S.menu.length || cart.every(c => S.menu.some(m => m.id === c.menuId))) return false;
+  toast('⚠ V košíku je položka, ktorá už nie je v menu – odstráň ju'); cartOpen = true; renderCart(); return true;
+}
+// dá sa košík otvoreného stola poslať? (aj pred otázkami ⏰ / 💶, nech sa čašník nepýta zbytočne)
+function cartSendable() {
+  if (!tableId || !cart.length) return false;
+  if (flying.has(tableId)) { toast(isOnline ? '⏳ Predošlá objednávka tohto stola sa ešte odosiela – počkaj chvíľu' : '⏳ Predošlá objednávka tohto stola čaká na internet – túto pošli, keď prejde'); return false; }
+  return !cartHasGone();
+}
+// odoslanie sa začína: odosielané riadky sa ODDELIA (fl.c) – košík stola je prázdny a ťuknutia idú do novej rozpísanej.
+// null = nič neposielať. Položky objednávky berie callInner hneď (buildOrderItems pred prvým await). at = posledná zmena košíka.
+function cartFly() {
+  if (!cartSendable()) return null;
+  const id = tableId, fl = { t: id, c: cart, n: orderNote || '', at: draftLastAt || now(), f: now(), ...(id === PN_ID ? { p: [pnMode, pnTable, pnName, pnSec] } : {}) };   // f = začiatok odosielania
+  flying.set(id, fl); draftPut(id, null);
+  cart = []; orderNote = '';
+  if (id === PN_ID) { pnMode = ''; pnTable = ''; pnName = ''; pnSec = ''; }   // „kam to doniesť“ patrí odosielanej (fl.p) – ďalší zákazník odznova
+  draftLast = draftKey() || '';
+  render();   // pás ⏳, prázdny košík, počty na dlaždiciach menu aj hlavička 💶
+  return fl;
+}
+// odoslanie skončilo (ok = uložené). Vráti true, keď čašník ostal pri tom stole a nič nové nenaťukal (vtedy afterSend → Stoly).
+// Zlyhalo: odosielané riadky späť do košíka stola ZA to, čo medzitým pribudlo (indexy otvorených okien ostanú platné) – pri stole
+// hneď, inak do rozpísanej (s časom pôvodnej, nech draftKeep vidí, čo sa medzitým na stole dialo) + hláška s menom stola.
+// own = kľúče toho, čo sa práve zapísalo (objednávka / platba + lístok / objednávka, ku ktorej sa pridalo) – draftKeep ich nebude rátať
+// ako cudzie; čas rozpísanej sa NEPOSÚVA (inak by skryl objednávku iného mobilu, ktorá prišla počas dlhého odosielania)
+function cartLanded(fl, ok, own) {
+  if (flying.get(fl.t) === fl) flying.delete(fl.t);
+  const here = tableId === fl.t, tn = fl.t === PN_ID ? PN_NAME : ((S.tables.find(x => x.id === fl.t) || {}).name || 'Stôl');
+  if (ok) {
+    ownMark(own);
+    draftSentMark(fl);
+    // čašník je inde a na stole čaká ďalšie kolo (naťukané počas odosielania) → pripomenúť, ak sa medzitým neodoslalo
+    if (!here) setTimeout(() => {
+      const d = draftGet(fl.t); if (!d || flying.has(fl.t) || tableId === fl.t) return;
+      const m = d.c.reduce((a, c) => a + c.qty, 0), x = draftNews(fl.t, d.t);
+      toast(`🛒 ${tn}: v košíku čaká ešte ${m} ks – ${x.news.length || x.paid.length ? 'na stole medzitým objednal iný, skontroluj' : 'odošli ' + (m === 1 ? 'ho' : 'ich')}`);
+    }, 2300);
+  } else {
+    const c = JSON.parse(JSON.stringify(fl.c));
+    if (here) {
+      const pnFresh = fl.p && !cart.length && !pnMode && !pnTable && !pnName && !pnSec;
+      cart = cart.concat(c); orderNote = [orderNote, fl.n].filter(Boolean).join(' · ');
+      if (pnFresh) pnFromDraft(fl.p);
+      else if (fl.p && (fl.p[0] || fl.p[3])) toast(`⚠ Neuložilo sa – položky sú späť v košíku. Bolo to pre: ${pnWhere(fl.p)}`);
+      const on = $('#onote'); if (on && document.activeElement === on) on.value = orderNote;   // práve písaná poznámka + vrátená
+      draftSave();
+    } else {
+      const b = draftGet(fl.t, true);
+      draftPut(fl.t, { c: b ? b.c.concat(c) : c, n: [b && b.n, fl.n].filter(Boolean).join(' · '), t: b ? Math.min(b.t, fl.at) : fl.at, ...(b && b.p ? { p: b.p } : fl.p ? { p: fl.p } : {}) });
+      toast(`⚠ ${tn}: objednávka sa neodoslala – je späť v košíku stola`);
+    }
+  }
+  // pás ⏳, tlačidlá a počty v menu hneď (safeRender počká, kým čašník píše napr. do 🔍 hľadania); len keď je košík na obrazovke
+  const el = $('#cart'), a = document.activeElement;
+  if (here && el && !el.classList.contains('hide') && !(a && a.closest && a.closest('#cart'))) { renderCart(); if ($('#items')) { renderItems(); renderFavs(); } }
+  if (!ok) safeRender();
+  return ok && here && !cart.length;
+}
+// čo sa odoslalo (posledné pre každý stôl, 1 h): iné okno / stará stránka z pamäte prehliadača s presne týmto košíkom ho zahodí
+function draftSentMark(fl) {
+  try {
+    let all = JSON.parse(localStorage.getItem('cp_sent') || 'null'); const t = now();
+    if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
+    Object.keys(all).forEach(k => { if (!all[k] || !(t - all[k].at < 3600e3)) delete all[k]; });
+    all[fl.t] = { k: JSON.stringify([fl.c, fl.n || '']), at: t, t0: fl.at, f: fl.f, w: PAGE_ID };   // t0 = posledná zmena odoslaného košíka, f = začiatok odosielania, w = ktoré okno
+    localStorage.setItem('cp_sent', JSON.stringify(all));
+  } catch (e) {}
+}
+// úložisko zmenilo iné okno appky / stránka sa vrátila z pamäte prehliadača: značky podľa úložiska. Košík otvoreného stola,
+// ktorý sa PO jeho poslednej zmene odoslal inde (presne ten istý obsah), sa nahradí tým, čo je pre stôl v úložisku (napr. ďalšie
+// kolo z druhého okna) – nikdy nie znova to odoslané, a nič sa späť nezapíše (inak by zmazal nové kolo druhého okna)
+function draftResync() {
+  if (draftStoreOk) draftMem = null;
+  if (tableId && cart.length) {
+    let s = null, k = null;
+    try { s = (JSON.parse(localStorage.getItem('cp_sent') || 'null') || {})[tableId]; k = JSON.stringify([cart, orderNote || '']); } catch (e) {}
+    // odoslalo to INÉ okno / iná inštancia stránky (w) a tento košík sa nezmenil od ZAČIATKU toho odosielania (f; starý záznam bez f: at);
+    // vo vlastnom okne nikdy (odoslané riadky mu už vybral cartFly – to isté naťukané počas odosielania je nové kolo). Čo sa už prevzalo
+    // (draftLastAt = čas nového kola, novší ako f), sa pri ďalších udalostiach znova nehlási
+    if (s && s.w !== PAGE_ID && s.k === k && (typeof s.f === 'number' ? s.f : s.at) > draftLastAt) {
+      let d = draftGet(tableId, true);
+      // stará kópia z času pred odoslaním (zápis v druhom okne sa nepodaril) – nikdy znova; to isté naťukané až potom (novšie) ostáva
+      if (d && JSON.stringify([d.c, d.n || '']) === s.k && !(d.t > (s.t0 || 0))) { draftPut(tableId, null); d = null; }
+      cart = d ? d.c : []; orderNote = d ? d.n : '';
+      if (tableId === PN_ID) { if (d && Array.isArray(d.p)) pnFromDraft(d.p); else { pnMode = ''; pnTable = ''; pnName = ''; pnSec = ''; } }
+      draftLast = draftKey() || ''; draftLastAt = d ? d.t : 0;
+      toast(d ? '🛒 Táto objednávka sa už odoslala v inom okne – v košíku je, čo sa naťukalo potom' : '🛒 Táto objednávka sa už odoslala (v inom okne)');
+    }
+  }
+  safeRender();
+}
+window.addEventListener('storage', e => {
+  if (e.key === 'cp_own' || e.key === null) ownLoad();   // vlastné objednávky inej karty appky na tomto zariadení
+  if (e.key === 'cp_drafts' || e.key === 'cp_sent' || e.key === null) draftResync();
+});
+// 🗑 Zrušiť v rozbalenom košíku: rozpísaná objednávka tohto stola sa zahodí (na bar nič nejde)
+function cartCancel() {
+  if (!tableId || !cart.length) return;
+  const n = cart.reduce((a, c) => a + c.qty, 0);
+  if (!confirm(`🗑 Zrušiť rozpísanú objednávku (${n} ks)?\n\nKošík sa vyprázdni, na bar nič nepôjde.`)) return;
+  cart = []; orderNote = ''; cartOpen = false; draftSave(); render();
+}
+// odchod zo stránky / do inej appky: uložiť, keby niečo ešte nebolo uložené (napr. práve písaná poznámka)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') draftSave(); });
+window.addEventListener('pagehide', () => draftSave());
 // (2026-11-24) aj samotné prekreslenie košíka (zmena počtu) nechá jeho zoznam položiek tam, kde bol
 function renderCart() { const s = listScrollSave('#cart'); renderCartMain(); listScrollRestore('#cart', s); }
 // (2026-11-24) 🛒 zbalený košík: hore suma (ťuknutím sa rozbalí), pod ňou tlačidlá v poradí podľa Nastavení
@@ -3837,10 +4201,22 @@ function cartBarHtml(total, count) {
     <div style="display:grid;grid-template-columns:repeat(${list.length},minmax(0,1fr));gap:6px">${list.join('')}</div></div>`;
 }
 function renderCartMain() {
+  draftSave();   // (2026-11-30b) každá zmena košíka sa hneď zapamätá pre tento stôl (rozpísaná objednávka)
+  renderCartBody();
+  // ⏳ predošlá objednávka tohto stola sa ešte odosiela: pás nad košíkom, tlačidlá odoslania až po nej (cartFly by aj tak odmietol)
+  const f = tableId && flying.get(tableId); if (!f) return;
+  const el = $('#cart'), n = f.c.reduce((a, c) => a + c.qty, 0);
+  const strip = `<div class="cart-in" style="padding:7px 10px;margin-bottom:6px;border-radius:10px;background:var(--line);color:var(--ink);font-size:14px;font-weight:700;text-align:center">${isOnline ? `⏳ Odosiela sa objednávka (${n} ks)…` : `⏳ Čaká na internet – objednávka (${n} ks) sa odošle sama, appku nezatváraj`}</div>`;
+  if (el.classList.contains('hide')) { el.innerHTML = strip; el.classList.remove('hide'); return; }
+  el.insertAdjacentHTML('afterbegin', strip);
+  el.querySelectorAll('#sendBtn,#writeBtn,#addBarBtn,#paidNowBtn,#laterBtn').forEach(b => { b.disabled = true; });
+}
+function renderCartBody() {
   const el = $('#cart');
   if (!cart.length) { el.classList.add('hide'); cartOpen = false; return; }
   el.classList.remove('hide');
-  const m = id => S.menu.find(x => x.id === id) || { name: '?', price: 0 };
+  // (2026-11-30b) položka medzitým zmazaná z menu (rozpísaná žije dlhšie) – výrazne, odoslať sa nedá (cartHasGone)
+  const m = id => S.menu.find(x => x.id === id) || { name: S.menu.length ? '⚠ už nie je v menu – odstráň (−)' : '?', price: 0 };
   // položky s vlastnou sumou (napr. biliard) majú cenu uloženú priamo na riadku v košíku (c.price), inak sa berie z menu
   // (2026-11-24) ×2 (2 dl, dvojitá): cena za pohár = cena z menu × 2
   const basePrice = c => c.price != null ? c.price : Math.round(m(c.menuId).price * (c.mult || 1) * 100) / 100;
@@ -3865,8 +4241,11 @@ function renderCartMain() {
               : `<button class="btn" id="sendBtn" style="width:auto;padding:13px 16px" onclick="sendOrder()">📤 Na bar</button>`}</div>`;
     return;
   }
+  // (2026-11-30b) 🗑 Zrušiť = zahodiť rozpísanú objednávku (inak sa pamätá, kým sa neodošle)
   el.innerHTML = `<div class="cart-in">
-    <button class="btn ghost" style="margin-bottom:8px;width:100%" onclick="cartOpen=false;renderCart()">Skryť ▼</button>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-bottom:8px">
+      <button class="btn ghost" onclick="cartOpen=false;renderCart()">Skryť ▼</button>
+      <button class="btn ghost" style="width:auto;padding:8px 14px;color:var(--warn);border-color:var(--warn)" title="Vyprázdniť košík – na bar nič nepôjde" onclick="cartCancel()">🗑 Zrušiť</button></div>
     <div class="cart-list">${cart.map((c, i) => `
     <div class="line"><div class="n">${c.lg ? `${esc(LG_NAME)} <span class="muted">· ${c.lg.p} hr. × ${c.lg.g} ${c.lg.g === 1 ? 'hra' : c.lg.g < 5 ? 'hry' : 'hier'}</span>` : esc(m(c.menuId).name)}${(c.discountPct || c.discountAmt)
         ? ` · <s class="muted">${eur(basePrice(c))}</s> <b>${eur(linePrice(c))}</b> <span style="color:var(--warn);font-weight:700">-${c.discountAmt ? eur(c.discountAmt) : c.discountPct + '%'}</span>`
@@ -3876,11 +4255,11 @@ function renderCartMain() {
       ${iceOf(c) ? `<button onclick="cycleIce(${i})" title="Ťukni: s ľadom → bez ľadu → ľad zvlášť" style="margin:4px 6px 0 0;padding:3px 9px;border-radius:99px;border:1px solid var(--accent);background:${iceOf(c) === 'with' ? 'var(--card)' : 'var(--warnbg)'};color:var(--ink);font-size:13px;font-weight:700">${ICE_TXT[iceOf(c)]}</button>` : ''}
       ${catExtra(menuCat(c.menuId)).glasses ? `<button onclick="askGlasses('${c.menuId}',${i})" style="margin:4px 0 0;padding:3px 9px;border-radius:99px;border:1px solid var(--accent);background:var(--card);color:var(--ink);font-size:13px;font-weight:700">🥤 ${glassesTxt(Number(c.glasses) || 0)}</button>` : ''}</div>
       <div class="qrow"><button class="qb" title="O 1 menej" onclick="changeQty(${i},-1)">−</button><button onclick="setQty(${i})" title="Ťukni a napíš počet" style="min-width:40px;padding:4px 6px;font-size:17px;font-weight:800;border:2px solid var(--accent);border-radius:8px;background:var(--card);color:var(--ink)">${c.qty}<small style="font-size:11px;font-weight:400;opacity:.7"> ✎</small></button><button class="qb" title="O 1 viac" onclick="changeQty(${i},1)">+</button></div></div>`).join('')}</div>
-    <input id="onote" placeholder="Poznámka k objednávke (nepovinné)" value="${esc(orderNote)}" oninput="orderNote=this.value" style="margin-bottom:8px">
+    <input id="onote" placeholder="Poznámka k objednávke (nepovinné)" value="${esc(orderNote)}" oninput="orderNote=this.value;draftSave()" style="margin-bottom:8px">
     <div style="display:grid;gap:6px">
       ${barOrderForTable() ? `<button class="btn ok" id="addBarBtn" onclick="addToBarOrder()">➕ Pridať k #${barOrderForTable().no} (ešte na bare) · ${eur(total)}</button>` : ''}
       ${tableId === PN_ID || (addToBar && barOrderForTable()) ? '' : `<button class="btn ${barOrderForTable() ? 'ghost' : ''}" id="sendBtn" onclick="sendOrder()">📤 Odoslať na bar${barOrderForTable() ? ' ako novú' : ''} · ${eur(total)}</button>`}
-      ${uiOn('later') && tableId !== PN_ID && !(addToBar && barOrderForTable()) ? `<button class="btn ghost" onclick="sendOrderLater()">⏰ Na bar neskôr (o určitej hodine)</button>` : ''}
+      ${uiOn('later') && tableId !== PN_ID && !(addToBar && barOrderForTable()) ? `<button class="btn ghost" id="laterBtn" onclick="sendOrderLater()">⏰ Na bar neskôr (o určitej hodine)</button>` : ''}
       ${tableId === PN_ID ? '' : `<button class="btn ghost" id="writeBtn" onclick="writeOrder()">📝 Len zapísať do účtu (bez baru) · ${eur(total)}</button>`}
       ${paidNowBtnHtml(total)}
     </div></div>`;
@@ -3925,29 +4304,33 @@ function afterSend() {
 }
 // posledná objednávka tohto stola, ktorá je ešte na bare (barman ju nepripravil) - dá sa k nej pridávať
 const barOrderForTable = () => tableId ? S.orders.filter(o => o.tableId === tableId && o.status === 'nova' && orderDueNow(o) && !o.paidIn).sort((a, b) => b.createdAt - a.createdAt)[0] || null : null;
+// (2026-11-30b) odosielanie cez cartFly / cartLanded: kým sa ukladá, je košík zamknutý a neukladá sa ako rozpísaný; po uložení
+// zmizne (aj keď čašník medzitým prešiel inam), späť na Stoly len z toho istého stola; pri chybe sa košík nestratí
 async function addToBarOrder() {
   const o = barOrderForTable(); if (!o || !cart.length) return;
-  const b = $('#addBarBtn'); if (b) b.disabled = true;
-  try {
-    await call('POST', `/api/orders/${o.id}/addItems`, { items: cart });
-    cart = []; orderNote = ''; addToBar = false; toast(`Pridané k #${o.no} na bare ✓`); afterSend();
-  } catch { const b2 = $('#addBarBtn'); if (b2) b2.disabled = false; }
+  const fl = cartFly(); if (!fl) return;
+  try { await call('POST', `/api/orders/${o.id}/addItems`, { items: fl.c }); }
+  catch (e) { cartLanded(fl, false); return; }
+  try { toast(`Pridané k #${o.no} na bare ✓`); if (cartLanded(fl, true, [o.id])) { addToBar = false; afterSend(); } else safeRender(); } catch (e) {}
 }
+// (2026-11-30b) r.key = kľúč novej objednávky (compat push sa vyrieši na Reference) – „naša“ pre draftKeep
 async function sendOrder() {
-  $('#sendBtn').disabled = true;
+  const fl = cartFly(); if (!fl) return;
+  let r;
+  try { r = await call('POST', '/api/orders', { tableId: fl.t, items: fl.c, note: fl.n, waiter: store.get('waiter', '') }); }
+  catch (e) { cartLanded(fl, false); return; }
   try {
-    await call('POST', '/api/orders', { tableId, items: cart, note: orderNote, waiter: store.get('waiter', '') });
-    const tn = (S.tables.find(t => t.id === tableId) || {}).name || '';
-    cart = []; orderNote = ''; toast(`${tn ? tn + ': ' : ''}odoslané na bar ✓`); afterSend();
-  } catch { $('#sendBtn') && ($('#sendBtn').disabled = false); }
+    const tn = (S.tables.find(t => t.id === fl.t) || {}).name || '';
+    toast(`${tn ? tn + ': ' : ''}odoslané na bar ✓`); if (cartLanded(fl, true, [r && r.key])) afterSend(); else safeRender();
+  } catch (e) {}
 }
 // Zapíše položky rovno do účtu stola bez toho, aby prešli cez bar (napr. keď sa netreba pripravovať)
 async function writeOrder() {
-  $('#writeBtn').disabled = true;
-  try {
-    await call('POST', '/api/orders', { tableId, items: cart, note: orderNote, waiter: store.get('waiter', ''), skipBar: true });
-    cart = []; orderNote = ''; toast('Zapísané do účtu ✓'); afterSend();
-  } catch { $('#writeBtn') && ($('#writeBtn').disabled = false); }
+  const fl = cartFly(); if (!fl) return;
+  let r;
+  try { r = await call('POST', '/api/orders', { tableId: fl.t, items: fl.c, note: fl.n, waiter: store.get('waiter', ''), skipBar: true }); }
+  catch (e) { cartLanded(fl, false); return; }
+  try { toast('Zapísané do účtu ✓'); if (cartLanded(fl, true, [r && r.key])) afterSend(); else safeRender(); } catch (e) {}
 }
 // (2026-11-07) 💶 Zaplatené hneď – tlačidlo v košíku: na dlaždici jediné (veľké), pri stole navyše (vypína sa v 🧩 Funkcie)
 function paidNowBtnHtml(total) {
@@ -3968,6 +4351,7 @@ let paidNowSaving = false;
 async function sendPaidNow() {
   if (!cart.length) return;
   if (paidNowSaving || payBusy) return toast(PAY_BUSY_TXT);
+  if (!cartSendable()) return;   // (2026-11-30b) ešte pred otázkou „Zákazník už zaplatil?“
   if (cart.some(c => c.lg)) return toast('🎯 Laser game na rozdelenie sa nedá zaplatiť hneď – vyber dospelý / študent / dieťa');
   if (!isOnline) return toast(PAY_OFF_TXT);
   const pn = tableId === PN_ID;
@@ -3982,16 +4366,17 @@ async function sendPaidNow() {
   const where = dt ? dt.name : name ? '👤 ' + name : 'vyzdvihne si na bare';
   const staffT = !!(dt && isStaffTable(dt.id));
   if (!confirm(`💶 Zákazník už zaplatil ${eur(total)}?\n\n${staffT ? 'Zapíše sa ako zaplatený zamestnanecký účet (mimo tržby)' : 'Platba pôjde hneď do tržby'} a objednávka na bar (${where}). Na účet stola sa nezapíše.`)) return;
-  paidNowSaving = true;
-  const b = $('#paidNowBtn'); if (b) b.disabled = true;
   // kým sa ukladá, čašník mohol prejsť k inému stolu alebo presunúť účet: zaplatený košík sa po uložení zmaže vždy,
   // nový košík iného stola nie; späť na Stoly len vtedy, keď ostal na tom istom stole
-  const myT = tableId, myCart = cart;
+  // (2026-11-30b) cez cartFly / cartLanded: odosielané sa oddelí aj s „kam to doniesť“ (sektor si vziať ešte PRED cartFly – vynuluje ho)
+  const sec = pn && !dt ? pnSec : '';
+  const fl = cartFly(); if (!fl) return;
+  paidNowSaving = true;
   let r;
-  try { r = await call('POST', '/api/paidnow', { tableId: dt ? dt.id : '', name, sec: pn && !dt ? pnSec : '', items: cart, note: orderNote, waiter: store.get('waiter', '') }); }
+  try { r = await call('POST', '/api/paidnow', { tableId: dt ? dt.id : '', name, sec, items: fl.c, note: fl.n, waiter: store.get('waiter', '') }); }
   catch (e) {
     paidNowSaving = false;
-    const b2 = $('#paidNowBtn'); if (b2) b2.disabled = false;
+    cartLanded(fl, false);
     // chyby z fail() a z Firebase (s kódom) už hlášku ukázali; inak treba povedať, že sa nič neuložilo
     if (e && !e.code && !e.shown) toast('⚠ Platba sa NEULOŽILA – skús znova');
     return;
@@ -4000,10 +4385,8 @@ async function sendPaidNow() {
   // platba je uložená – chyba pri zobrazení nižšie už nesmie hlásiť „neuložila“ (čašník by ju zadal znova)
   try {
     toast(`💶 Zaplatené ${eur(total)} · #${r.no} ide na bar ✓`);
-    const same = cart === myCart;
-    if (same) { cart = []; orderNote = ''; }
-    if (same && tableId === myT) { if (pn) { pnMode = ''; pnTable = ''; pnName = ''; pnSec = ''; } afterSend(); }
-    else render();
+    if (cartLanded(fl, true, [r && r.payKey, r && r.tkKey])) afterSend();   // „kam to doniesť“ vynuloval už cartFly (ďalší zákazník začína odznova)
+    else safeRender();
   } catch (e) {}
 }
 // (2026-11-07) 💶 zaplatené „vyzdvihne si na bare“ aj staré lístky: barman ich odklikne rovno ako vydané (v „✓ Už odnesené“ sa dajú vrátiť).
@@ -4065,11 +4448,13 @@ async function clearTableAccount() {
   if (!confirm(`🗑 Zmazať CELÝ účet stola ${t.name}?\n\n${ks} ks za ${eur(total)}${onBar ? `\n(${onBar === 1 ? '1 objednávka je' : onBar + ' objednávky sú'} ešte na bare – zmizne aj odtiaľ)` : ''}\n\nNezapíše sa to do tržby. Čo sa zmazalo, uvidíš v Uzávierke → 🗑 Zmazané.`)) return;
   const v = prompt('Pre istotu napíš: ZMAZAŤ'); if (v === null) return;
   if (!/^zmaza[tť]$/i.test(v.trim())) return toast('Nezmazané – nenapísal si ZMAZAŤ');
-  try { await call('POST', `/api/tables/${tableId}/clearAccount`, {}); toast(`🗑 Účet ${t.name} zmazaný (${eur(total)})`); render(); } catch (e) {}
+  try { await call('POST', `/api/tables/${tableId}/clearAccount`, {}); draftReacct(t.id, true); toast(`🗑 Účet ${t.name} zmazaný (${eur(total)})`); render(); } catch (e) {}
 }
 async function removeAcctItem(name, price, have) {
   const n = await askRemoveQty(name, have || 1); if (!n) return;
-  await call('POST', `/api/tables/${tableId}/removeItem`, { name, price, qty: n });
+  const tId = tableId;
+  await call('POST', `/api/tables/${tId}/removeItem`, { name, price, qty: n });
+  draftReacct(tId);   // (2026-11-30b) vlastná zmena účtu – rozpísaná sa na ňu nebude pýtať
   toast(`Odstránené: ${n}× ${name}`);
 }
 // Výber stola po krokoch (presun účtu aj jednej objednávky): najprv skupina (P, B, L…) ako štvorčeky, potom
@@ -4098,9 +4483,19 @@ function tablePickHtml(others, selId, pickFn) {
 }
 async function moveTable(targetId) {
   const target = S.tables.find(t => t.id === targetId); if (!target) return;
+  if (flying.has(tableId)) return toast('⏳ Objednávka sa ešte odosiela – účet presuň o chvíľu');
   if (!confirm(`Presunúť celý účet na "${target.name}"?`)) return;
-  await call('POST', `/api/tables/${tableId}/moveTo`, { targetId });
-  tableId = targetId; tblModal = null; toast('Účet presunutý ✓'); render();
+  const from = tableId; draftSave();
+  // aj 💶 lístky, ktoré moveTo nosí k tým istým hosťom (rovnaký filter ako v callInner moveTo)
+  const moved = [...tableOrders(from), ...open().filter(o => o.paidIn && o.dest === from && o.status !== 'vydana')].map(o => o.id);
+  await call('POST', `/api/tables/${from}/moveTo`, { targetId });
+  // (2026-11-30b) 🛒 rozpísaná objednávka ide s účtom (keď na novom stole už nejaká bola, spoja sa); presunutý účet presunul
+  // tento čašník sám – na cieľovom stole nie je „niečo nové“ (ownMark), na cudzie objednávky cieľa sa appka opýta
+  ownMark(moved);
+  draftMove(from, targetId);
+  tableId = targetId; tblModal = null;
+  const d = draftGet(targetId); cart = d ? d.c : []; orderNote = d ? d.n : ''; draftLast = draftKey() || ''; draftLastAt = d ? d.t : 0;
+  toast('Účet presunutý ✓'); render();
 }
 
 function renderBill() {
@@ -4159,9 +4554,11 @@ async function payAll() {
   os.forEach(o => o.items.forEach(i => { const k = i.name + '|' + i.price; agg[k] = agg[k] || { name: i.name, price: i.price, qty: 0 }; agg[k].qty += i.qty; }));
   const items = Object.values(agg), pend = barPendingFor(items);
   if (!confirm('Označiť stôl ako zaplatený? Objednávky sa uzavrú.' + pendTxt(pend))) return;
-  payBusy = true;
+  payBusy = true; const payT = tableId;
   try { await call('POST', `/api/tables/${tableId}/paySome`, { items, waiter: store.get('waiter', '') }); } finally { payBusy = false; }
-  billSel = {}; tableId = null; toast('Stôl uzavretý ✓' + pendToast(pend)); render();
+  draftOnClose(payT);   // (2026-11-30b) neodoslaná rozpísaná by sa ponúkla ďalším hosťom
+  billSel = {}; if (tableId === payT) tableId = null;   // (2026-11-30b) kto medzitým prešiel na iný stôl, tam ostane
+  toast('Stôl uzavretý ✓' + pendToast(pend)); render();
 }
 function updateSplitPreview(total) {
   const inp = $('#splitParts'); const el = $('#splitPreview'); if (!inp || !el) return;
@@ -4175,9 +4572,11 @@ async function paySplit(total) {
   if (!lgPayOk()) return;
   const pend = tableOrders(tableId).filter(o => o.status === 'nova' || o.status === 'hotova').map(o => ({ o, took: o.items }));
   if (!confirm(`Rozdeliť účet (${eur(total)}) na ${n} rovnakých častí po ${eur(total / n)}? Celý účet sa tým zaplatí a uzavrie.` + pendTxt(pend))) return;
-  payBusy = true;
+  payBusy = true; const payT = tableId;
   try { await call('POST', `/api/tables/${tableId}/paySplit`, { parts: n, waiter: store.get('waiter', '') }); } finally { payBusy = false; }
-  billSel = {}; tableId = null; toast('Účet rozdelený a zaplatený ✓' + pendToast(pend)); render();
+  draftOnClose(payT);   // (2026-11-30b)
+  billSel = {}; if (tableId === payT) tableId = null;
+  toast('Účet rozdelený a zaplatený ✓' + pendToast(pend)); render();
 }
 async function payItems() {
   if (!payReady()) return;
@@ -4192,10 +4591,11 @@ async function payItems() {
   if (!lgPayOk(items.map(i => i.name))) return;
   const pend = barPendingFor(items);
   if (!confirm((isAll ? 'Označiť stôl ako zaplatený? Objednávky sa uzavrú.' : `Označiť vybrané položky (${eur(selTotal)}) ako zaplatené? Zvyšok účtu ostane na stole otvorený.`) + pendTxt(pend))) return;
-  payBusy = true;
+  payBusy = true; const payT = tableId;
   try { await call('POST', `/api/tables/${tableId}/paySome`, { items, waiter: store.get('waiter', '') }); } finally { payBusy = false; }
   billSel = {};
-  if (isAll) { tableId = null; toast('Stôl uzavretý ✓' + pendToast(pend)); } else toast('Zaplatené ✓' + pendToast(pend));
+  // (2026-11-30b) celý stôl: otázka na neodoslanú rozpísanú; časť: vlastná platba – rozpísaná ostáva platná (draftTouch)
+  if (isAll) { draftOnClose(payT); if (tableId === payT) tableId = null; toast('Stôl uzavretý ✓' + pendToast(pend)); } else { draftTouch(payT); toast('Zaplatené ✓' + pendToast(pend)); }
   render();
 }
 
@@ -4219,6 +4619,8 @@ const PAY_OFF_TXT = '🔴 Bez internetu sa platba nedá uložiť – počkaj na 
 // platiť sa dá, len keď sa práve neukladá iná platba a je internet (inak by platba visela a uložila sa až neskôr zo starých údajov)
 function payReady() {
   if (payBusy || paidNowSaving) { toast(PAY_BUSY_TXT); return false; }
+  // (2026-11-30b) objednávka stola sa ešte odosiela – po zaplatení by pristála na uzavretom stole ako nový nezaplatený účet
+  if (tableId && flying.has(tableId)) { toast('⏳ Objednávka sa ešte odosiela – zaplať o chvíľu, nech je v účte'); return false; }
   if (!isOnline) { toast(PAY_OFF_TXT); return false; }
   return true;
 }
@@ -4412,7 +4814,7 @@ async function confirmMoveOrder(id) {
   if (!o) { moveOrderId = null; render(); return; }
   if (!t) return toast('Vyber stôl');
   if (!confirm(isTicket(o) ? `Zaplatené #${o.no} doniesť na ${t.name}?\n(Platba sa nemení, mení sa len, kam sa to nesie.)` : `Prepísať #${o.no} z ${o.tableName} na ${t.name}?`)) { moveOrderTarget = ''; render(); return; }
-  try { await call('POST', `/api/orders/${id}/moveTo`, { targetId: t.id }); toast(`#${o.no} prepísané z ${o.tableName} na ${t.name} ✓`); }
+  try { await call('POST', `/api/orders/${id}/moveTo`, { targetId: t.id }); draftReacct(o.tableId, [id]); toast(`#${o.no} prepísané z ${o.tableName} na ${t.name} ✓`); }
   finally { moveOrderId = null; render(); }
 }
 let barRemoving = false;   // zámok proti dvojťuku (inak by sa odobrali 2 kusy)
@@ -4426,7 +4828,7 @@ async function barRemoveItem(orderId, idx) {
   const last = o.items.length === 1 && n >= g, paidTk = isTicket(o);
   if ((last || paidTk) && !confirm(`Odobrať ${n}× ${nm} z objednávky ${o.tableName} #${o.no}?${last ? '\nJe to posledná položka – zruší sa celá objednávka.' : ''}${paidTk ? paidWarn(o, eur(it.price * n * mu)) : ''}`)) return;
   barRemoving = true;
-  try { await call('POST', `/api/orders/${orderId}/removeItem`, { idx, name: it.name, qty: n * mu }); toast(`Odobrané: ${n}× ${nm}`); }
+  try { await call('POST', `/api/orders/${orderId}/removeItem`, { idx, name: it.name, qty: n * mu }); draftReacct(o.tableId, last ? [orderId] : []); toast(`Odobrané: ${n}× ${nm}`); }
   finally { barRemoving = false; }
 }
 // (2026-10-17) zrušiť celú objednávku na bare / na odnesenie naraz (nie po kusoch) – zapíše sa do histórie zmazaných
@@ -4435,6 +4837,7 @@ async function cancelWholeOrder(id) {
   const n = o.items.reduce((s, i) => s + i.qty, 0);
   if (!confirm(`Zrušiť CELÚ objednávku ${o.tableName} #${o.no} (${n} ks)?${isTicket(o) ? paidWarn(o, eur(sumOrders([o]))) : ''}`)) return;
   await call('DELETE', `/api/orders/${id}`);
+  draftReacct(o.tableId, [id]);   // (2026-11-30b) vlastná zmena účtu – rozpísaná sa na ňu nebude pýtať
   toast(`Objednávka #${o.no} zrušená`);
 }
 function toggleSound() { sound = !sound; store.set('sound', sound); if (sound) beep([880]); render(); }
