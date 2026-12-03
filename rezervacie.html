@@ -256,24 +256,44 @@
     .games .gm{background:var(--panel);color:var(--white);border:1px solid var(--line);padding:7px 10px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
     .games .gm.on{background:#1d4a2a;color:var(--green);border-color:#2f6b40}
     .who{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
-    .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--yellow);color:#111;font-weight:700;padding:10px 16px;z-index:9;max-width:90vw}
-    /* 🕐 (2026-11-26) čas ťuknutím – vždy 24 h (hodina → minúty = hotovo) */
+    .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--yellow);color:#111;font-weight:700;padding:10px 16px;z-index:9;max-width:90vw;pointer-events:none}   /* (2026-12-03) ťuknutia prejdú pod hlášku (dole je ciferník s tlačidlami) */
+    /* 🕐 (2026-12-03) výber času – ciferník: hodina → minúty → ✓ Potvrdiť, vždy 24 h (predtým od 2026-11-26 mriežka hodín) */
     .tpin{cursor:pointer;caret-color:transparent;font-variant-numeric:tabular-nums}
     .tpov{position:fixed;inset:0;z-index:8;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center}
     @media (min-width:600px){.tpov{align-items:center}}
-    .tpbox{background:var(--panel);border:1px solid var(--yellow);width:min(460px,100%);max-height:100%;overflow:auto;padding:12px 12px calc(14px + env(safe-area-inset-bottom))}
-    .tphd{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}
-    .tphd b{font-size:32px;color:var(--yellow);font-variant-numeric:tabular-nums;letter-spacing:.03em}
-    .tpx{background:#26292d;border:1px solid var(--line);color:#fff;font-size:18px;width:40px;height:40px;cursor:pointer}
-    .tpl{font-size:12px;color:var(--muted);margin:10px 0 5px;text-transform:uppercase;letter-spacing:.06em}
-    .tpl small{text-transform:none;letter-spacing:0}
-    .tpg{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
-    .tpg button{background:#0d0f11;border:1px solid var(--line);color:#fff;font:inherit;font-size:19px;font-weight:700;padding:12px 0;cursor:pointer;font-variant-numeric:tabular-nums;min-width:0}
-    .tpg button.late{color:#5cc8ff}
-    .tpg button.on{background:var(--yellow);border-color:var(--yellow);color:#111}
-    .tpg button:disabled{opacity:.3;cursor:default}
+    .tpbox{background:var(--panel);border:1px solid var(--yellow);width:min(420px,100%);max-height:100%;overflow:auto;overscroll-behavior:contain;padding:10px 14px calc(14px + env(safe-area-inset-bottom))}
+    .tphd{display:flex;align-items:center;gap:8px}
+    .tpt{flex:1;display:flex;align-items:center;justify-content:center;gap:2px;padding-left:48px;font-variant-numeric:tabular-nums}
+    .tpt button{background:transparent;border:0;color:var(--muted);font:inherit;font-size:44px;font-weight:800;line-height:1.15;padding:0 10px;cursor:pointer;min-width:0}
+    .tpt button.on{background:#26292d;color:var(--yellow)}
+    .tpt span{font-size:40px;font-weight:800;color:var(--muted)}
+    .tpx{background:#26292d;border:1px solid var(--line);color:#fff;font-size:18px;width:40px;height:40px;cursor:pointer;flex:none}
+    .tpnote{display:flex;align-items:center;justify-content:center;text-align:center;font-size:13px;line-height:1.3;color:var(--muted);margin:2px 0 6px;min-height:2.6em}
+    .tpd{position:relative;width:min(300px,80vw,46vh);height:min(300px,80vw,46vh);margin:0 auto;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer;border-radius:50%;outline:none}
+    .tpd:focus-visible{box-shadow:0 0 0 3px var(--yellow)}
+    .tpd svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+    .tpface{fill:#0d0f11;stroke:var(--line);stroke-width:.4}
+    .tphand line{stroke:var(--yellow);stroke-width:1.2}
+    .tphand circle{fill:var(--yellow)}
+    .tpn{position:absolute;width:15%;height:15%;transform:translate(-50%,-50%);display:grid;place-items:center;border-radius:50%;font-size:18px;font-weight:700;color:#fff;pointer-events:none;font-variant-numeric:tabular-nums;text-shadow:0 0 3px #0d0f11,0 0 3px #0d0f11,0 0 6px #0d0f11}
+    .tpn.in{width:12%;height:12%;font-size:15px;color:#c9cbce}
+    .tpn.late{color:#5cc8ff}
+    .tpn.on{color:#111;text-shadow:none}
     .tpa{display:flex;gap:8px;margin-top:12px}
-    .tpa .btn{flex:1}
+    .tpa .btn{flex:1;min-width:0;padding:12px 4px;letter-spacing:0;font-size:13px}
+    .tpa .tpok{flex:1.5}
+    .tpgo{width:100%;margin-top:8px;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden}
+    .tpgl{overflow:hidden;text-overflow:ellipsis;min-width:0}.tpgt{flex:none;font-variant-numeric:tabular-nums}
+    /* mobil naležato: ciferník vľavo, čas a tlačidlá vpravo (inak sa okno nezmestí a ciferník je maličký); užšie okno
+       (rozdelená obrazovka ~412×380) ostane ako na výšku – v dvoch stĺpcoch by sa ✕ a minúty nezmestili */
+    @media (orientation:landscape) and (max-height:520px) and (min-width:560px){
+      .tpov{align-items:center}
+      .tpbox{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto 1fr auto auto;column-gap:16px;width:min(720px,100%);padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+      .tpd{grid-column:1;grid-row:1/6;align-self:center;width:min(300px,calc(100vh - 34px));height:min(300px,calc(100vh - 34px));width:min(300px,calc(100dvh - 34px));height:min(300px,calc(100dvh - 34px))}
+      .tphd{grid-column:2;grid-row:1}.tpnote{grid-column:2;grid-row:2}.tpa{grid-column:2;grid-row:4}.tpgo{grid-column:2;grid-row:5}
+      .tpt{padding-left:0}
+    }
+    @media (orientation:landscape) and (max-height:520px) and (min-width:560px) and (max-width:700px){.tpa{flex-wrap:wrap}.tpa .tpok{flex:1 1 100%}}
     /* (2026-10-30) ❗ poznámka, ⋯ ďalšie akcie, 🏁 odklikávanie hier */
     .nx{display:inline-block;background:var(--red);color:#111;font-size:11px;font-weight:900;border-radius:50%;width:16px;height:16px;line-height:16px;text-align:center;margin-left:4px;vertical-align:1px}
     .dt td .sub{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px;margin-top:2px}
@@ -513,47 +533,188 @@
   const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
   function toast(m, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
   const blurNow = () => { try { document.activeElement && document.activeElement.blur(); } catch (e) {} };
-  // ---- 🕐 (2026-11-26) čas ťuknutím, vždy 24 h – natívne políčko času ukazovalo na niektorých mobiloch len 1–12 (AM/PM)
-  // a pri písaní „8“, „30“ klávesnica ponúkla len „Ďalej“ (želanie majiteľa: „ťuknem a hotovo“). Políčko .tpin je obyčajný
-  // <input readonly> s hodnotou „HH:MM“ (oninput / onchange ostali ako pri natívnom), ťuk otvorí okno: hodina (06–05,
-  // po polnoci modré) → minúty po 5 = hotovo. Okno je mimo #app, živé prekreslenie ho nezavrie.
-  const TP_H = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4, 5];
-  let tp = null;   // otvorený výber času {el, id, h, m}
-  function tpOpen(el) {
-    blurNow();   // (2026-11-26) predošlé políčko (meno, poznámka) by inak nechalo otvorenú klávesnicu cez spodok okna
-    const v = /^([0-2]\d):([0-5]\d)$/.exec(el.value || '');
-    tp = { el, id: el.id || '', h: v ? +v[1] % 24 : null, m: v ? +v[2] : null };
-    tpDraw();
+  // ---- 🕐 (2026-12-03) výber času – CIFERNÍK, vždy 24 h (rovnaký ako v Objednávkach) ----
+  // Želanie majiteľa: „chcem kolečko ako bolo v Objednávkach, tam dám Potvrdiť“. Do 2026-11-26 tu bolo natívne políčko času
+  // s krokom 5 min – mobil majiteľa ukázal iný výber ako v Objednávkach (len 1–12, pri písaní „Ďalej“), v Objednávkach bez kroku
+  // ciferník s OK. 2026-11-26 sa obe appky zmenili na mriežku hodín (ťuk na minúty = hotovo) – tá sa mu nepáčila.
+  // Teraz ciferník: ťuk (alebo ťahanie prstom) na hodinu → sám sa prepne na minúty (po 5) → ✓ Potvrdiť. Vonkajší kruh 12–23
+  // (najčastejšie časy), vnútorný 00–11 (00–05 modré = po polnoci). Ťuk na hodiny / minúty hore = prepnúť.
+  // Políčko .tpin je obyčajný <input readonly> s hodnotou „HH:MM“ (oninput / onchange ostali), okno je mimo #app – živé
+  // prekreslenie ho nezavrie. data-go="<id tlačidla formulára>" → v okne je dole aj zelené „REZERVOVAŤ · 18:00“ (nastaví čas
+  // a hneď ťukne na tlačidlo formulára – netreba zatvoriť okno a hľadať ho na konci formulára).
+  // Systémové Späť (Android) zavrie len ciferník (strážny záznam v histórii) – predtým odišlo z Rezervácií aj s rozpísaným formulárom.
+  const TP_RO = 39, TP_RI = 25, TP_I = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];   // polomer vonkajšieho / vnútorného kruhu v % ciferníka
+  const tpXY = (i, r) => [50 + r * Math.sin(i * Math.PI / 6), 50 - r * Math.cos(i * Math.PI / 6)];   // i = pozícia 0–12 (0 = hore)
+  let tp = null;    // otvorený výber času {el, id, h, m, mode: 'h' | 'm', go, gol, kb}
+  let tpDrag = 0;   // prst / myš na ciferníku: 0 = nie, 1 = stlačené, 2 = už niečo vybral (pustenie na hodine → minúty)
+  let tpRect = null;   // poloha ciferníka pri dotyku – ťuk sa počíta voči nej, aj keby sa okno počas ťuku posunulo
+  // História = stav ciferníka: otvorený ⇔ navrchu je náš strážny záznam {cpTp: 1}. Zatvorenie ho odoberie history.back() – ten
+  // dobehne až neskôr (asynchrónne), preto kým nedobehne (tpPend), nič ďalšie: dorovná sa až v popstate. Inak ciferník otvorený
+  // znova skôr, než back dobehol (rýchle ťuky / zaseknutý mobil), ostal bez stráže a ďalšie Potvrdiť odišlo zo stránky.
+  let tpPend = false;
+  // stránka obnovená pri otvorenom ciferníku → navrchu ostal starý strážny záznam (patrí k predošlému načítaniu). Bez upratania
+  // by ďalší ciferník stráž nepridal a jeho zatvorenie by cez history.back() načítalo stránku znova (rozpísaný formulár preč).
+  try { if (history.state && history.state.cpTp) history.replaceState(null, ''); } catch (e) {}
+  function tpHist() {
+    if (tpPend) return;
+    try {
+      const has = !!(history.state && history.state.cpTp);
+      if (tp && !has) history.pushState({ cpTp: 1 }, '');
+      else if (!tp && has) { tpPend = true; history.back(); }
+    } catch (e) {}
   }
-  function tpDraw() {
+  window.addEventListener('popstate', () => {
+    if (tpPend) { tpPend = false; tpHist(); return; }   // náš back dobehol (ak sa ciferník medzitým otvoril, vráti stráž)
+    if (tp) { const t = tp; tp = null; tpDrag = 0; tpDraw(); tpBack(t); }   // systémové Späť pri otvorenom ciferníku = zavrieť len ciferník, formulár ostane
+  });
+  function tpOpen(el, kb) {
+    blurNow();   // predošlé políčko (meno, poznámka) by inak nechalo otvorenú klávesnicu cez spodok okna
+    const v = /^([0-2]\d):([0-5]\d)$/.exec(el.value || '');
+    tp = { el, id: el.id || '', h: v ? +v[1] % 24 : null, m: v ? +v[2] : null, mode: 'h', go: el.getAttribute('data-go') || '', gol: el.getAttribute('data-gol') || '', kb: !!kb };
+    tpDrag = 0; tpDraw(true); tpHist();
+    if (kb) tpFocus();
+  }
+  function tpFocus() { const d = document.querySelector('#tpRoot .tpd'); if (d) try { d.focus({ preventScroll: true }); } catch (e) {} }
+  function tpGoBtn() { const b = tp && tp.go ? document.getElementById(tp.go) : null; return b && b.isConnected ? b : null; }
+  // full = nové okno (otvorenie); inak (hodiny ↔ minúty) ostáva TEN ISTÝ ciferník a vymenia sa len čísla – prvok pod prstom sa
+  // nesmie odpojiť: po ťahaní prstom, ktoré skončilo na odpojenom prvku, mobil „zjedol“ ďalšie ťuknutie (napr. Potvrdiť 2×).
+  // Okno je v <html> (ako v Objednávkach, kde 🔠 zväčšenie písma cez zoom tela posúvalo ťuky a ciferník za okraj).
+  function tpDraw(full) {
     let box = document.getElementById('tpRoot');
     if (!tp) { if (box) box.remove(); return; }
-    if (!box) { box = document.createElement('div'); box.id = 'tpRoot'; document.body.appendChild(box); }
-    const hh = tp.h === null ? '--' : pad(tp.h), mm = tp.m === null || tp.h === null ? '--' : pad(tp.m);
-    box.innerHTML = `<div class="tpov" onclick="if(event.target===this)tpClose()"><div class="tpbox" role="dialog" aria-label="Vyber čas">
-      <div class="tphd"><b>${hh}:${mm}</b><button type="button" class="tpx" onclick="tpClose()" aria-label="Zavrieť">✕</button></div>
-      <div class="tpl">Hodina</div>
-      <div class="tpg">${TP_H.map(h => `<button type="button" class="${h === tp.h ? 'on' : ''}${h < 6 ? ' late' : ''}" onclick="tpHour(${h})">${pad(h)}</button>`).join('')}</div>
-      <div class="tpl">Minúty <small>${tp.h === null ? '– najprv ťukni hodinu' : '– ťuk = hotovo'}</small></div>
-      <div class="tpg">${[0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map(m => `<button type="button" class="${m === tp.m && tp.h !== null ? 'on' : ''}"${tp.h === null ? ' disabled' : ''} onclick="tpMin(${m})">:${pad(m)}</button>`).join('')}</div>
-      <div class="tpa"><button type="button" class="btn ghost" onclick="tpSet('')">Vymazať čas</button><button type="button" class="btn ghost" onclick="tpClose()">Zrušiť</button></div>
+    if (box && full) { box.remove(); box = null; }
+    if (!box) {
+      box = document.createElement('div'); box.id = 'tpRoot'; document.documentElement.appendChild(box);
+      box.innerHTML = `<div class="tpov" onclick="if(event.target===this)tpClose()"><div class="tpbox" role="dialog" aria-modal="true" aria-label="Vyber čas">
+      <div class="tphd"><div class="tpt"><button type="button" class="tpth" onclick="tpMode('h')">--</button><span aria-hidden="true">:</span><button type="button" class="tptm" onclick="tpMode('m')">--</button></div>
+        <button type="button" class="tpx" onclick="tpClose()" aria-label="Zavrieť">✕</button></div>
+      <div class="tpnote" aria-live="polite"></div>
+      <div class="tpd" tabindex="0" role="slider" onpointerdown="tpPtr(event)" onpointermove="tpPtr(event)" onpointerup="tpPtr(event)" onpointercancel="tpPtr(event)" ontouchmove="event.preventDefault()" onkeydown="tpKey(event)">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="tpface" cx="50" cy="50" r="49.5"/><g class="tphand"></g></svg></div>
+      <div class="tpa"><button type="button" class="btn ghost" onclick="tpSet('')">Vymazať</button><button type="button" class="btn ghost" onclick="tpClose()">Zrušiť</button><button type="button" class="btn tpok" onclick="tpOk()">✓ Potvrdiť</button></div>
+      ${tpGoBtn() ? '<button type="button" class="btn ok tpgo" onclick="tpGo()"><span class="tpgl"></span><span class="tpgt"></span></button>' : ''}
     </div></div>`;
+    }
+    const H = tp.mode === 'h', d = box.querySelector('.tpd');
+    box.querySelector('.tpth').classList.toggle('on', H); box.querySelector('.tptm').classList.toggle('on', !H);
+    d.setAttribute('aria-label', H ? 'Ciferník – hodina' : 'Ciferník – minúty');
+    const lab = (v, i, r, c) => { const p = tpXY(i, r); return `<span class="tpn${c}" data-v="${v}" aria-hidden="true" style="left:${p[0].toFixed(2)}%;top:${p[1].toFixed(2)}%">${pad(v)}</span>`; };
+    d.querySelectorAll('.tpn').forEach(n => n.remove());
+    d.insertAdjacentHTML('beforeend', H ? TP_I.map(i => lab(12 + i, i, TP_RO, '')).join('') + TP_I.map(i => lab(i, i, TP_RI, i < 6 ? ' in late' : ' in')).join('')
+      : TP_I.map(i => lab(i * 5, i, TP_RO, '')).join(''));
+    tpPaint();
   }
-  function tpHour(h) { if (!tp) return; tp.h = h; tpDraw(); }
-  function tpMin(m) { if (!tp || tp.h === null) return; tpSet(pad(tp.h) + ':' + pad(m)); }
-  function tpClose() { tp = null; tpDraw(); }
+  // časti okna, ktoré sa menia pri ťukaní / ťahaní (bez prekreslenia celého okna – ciferník drží ťahanie prstom). Výška okna sa
+  // pritom nesmie meniť (text zeleného tlačidla v jednom riadku, poznámka má pevnú výšku) – okno ukotvené dole by sa pod prstom posunulo.
+  function tpPaint() {
+    const box = document.getElementById('tpRoot'); if (!box || !tp) return;
+    const H = tp.mode === 'h', q = s => box.querySelector(s);
+    const hh = tp.h === null ? '--' : pad(tp.h), mm = tp.h === null || tp.m === null ? '--' : pad(tp.m);
+    if (q('.tpth')) { q('.tpth').textContent = hh; q('.tpth').setAttribute('aria-label', 'Hodina ' + hh); }
+    if (q('.tptm')) { q('.tptm').textContent = mm; q('.tptm').setAttribute('aria-label', 'Minúty ' + mm); }
+    const cur = H ? tp.h : tp.h === null ? null : tp.m;
+    box.querySelectorAll('.tpn').forEach(n => n.classList.toggle('on', cur !== null && +n.dataset.v === cur));
+    // ručička zo stredu k vybranému číslu; minúty mimo 5-minútovky (napr. 17:07 zo starého zápisu) = malá bodka medzi číslami
+    const p = cur === null ? null : H ? tpXY(cur % 12, cur >= 12 ? TP_RO : TP_RI) : tpXY(cur / 5, TP_RO);
+    const g = q('.tphand');
+    if (g) g.innerHTML = (p ? `<line x1="50" y1="50" x2="${p[0].toFixed(2)}" y2="${p[1].toFixed(2)}"/><circle cx="${p[0].toFixed(2)}" cy="${p[1].toFixed(2)}" r="${H ? (cur >= 12 ? 7.4 : 6.2) : cur % 5 ? 2 : 7.4}"/>` : '') + '<circle cx="50" cy="50" r="1.6"/>';
+    const d = q('.tpd'); if (d) d.setAttribute('aria-valuetext', tp.h === null ? 'nevybraté' : hh + ':' + mm);
+    const ok = q('.tpok'); if (ok) ok.disabled = tp.h === null;
+    const go = q('.tpgo'), gb = tpGoBtn();
+    if (go) {
+      go.disabled = tp.h === null || !gb || gb.disabled;
+      if (tp.gol || gb) q('.tpgl').textContent = tp.gol || gb.textContent.trim();   // formulár zmizol → ostane posledný text (tlačidlo je vypnuté)
+      q('.tpgt').textContent = tp.h === null ? '' : ` · ${hh}:${mm}`;   // pevná medzera (na začiatku položky flexu by sa obyčajná stratila)
+    }
+    const nt = q('.tpnote');
+    if (nt) nt.textContent = (H ? 'Ťukni hodinu – vonku 12 až 23, vnútri 00 až 11' : 'Ťukni minúty, potom ✓ Potvrdiť') + (tp.h !== null && tp.h < 6 ? ' · 🌙 po polnoci' : '');
+  }
+  // ťuk alebo ťahanie prstom po ciferníku: uhol → číslo, vzdialenosť od stredu → vnútorný / vonkajší kruh hodín
+  function tpPtr(e) {
+    if (!tp) return;
+    const d = e.currentTarget, t = e.type;
+    if (t === 'pointerdown') { if (e.button) return; tpDrag = 1; tpRect = d.getBoundingClientRect(); try { d.setPointerCapture(e.pointerId); } catch (x) {} }
+    else if (!tpDrag) return;
+    if (t === 'pointercancel' || (t === 'pointermove' && e.pointerType === 'mouse' && !(e.buttons & 1))) { tpDrag = 0; return; }
+    e.preventDefault();
+    const r = tpRect || d.getBoundingClientRect(); if (!r.width || !r.height) return;
+    const x = (e.clientX - r.left) / r.width * 100 - 50, y = (e.clientY - r.top) / r.height * 100 - 50, dist = Math.hypot(x, y);
+    if (dist >= 9 && dist <= 62) {   // stred ani ďaleko mimo ciferníka nič nemení
+      const i = Math.round(((Math.atan2(x, -y) * 180 / Math.PI + 360) % 360) / 30) % 12;
+      if (tp.mode === 'h') { tp.h = dist < (TP_RO + TP_RI) / 2 ? i : 12 + i; if (tp.m === null) tp.m = 0; }
+      else if (tp.h !== null) tp.m = i * 5;
+      tpDrag = 2; tpPaint();
+    }
+    if (t === 'pointerup') {
+      const picked = tpDrag === 2; tpDrag = 0; tpRect = null;
+      if (picked && tp.mode === 'h' && tp.h !== null) { tp.mode = 'm'; tpDraw(); }   // hodina vybraná → minúty (ako ciferník v mobile)
+    }
+  }
+  // klávesnica (počítač): šípky = o hodinu / 5 minút (z 17:07 na najbližšiu 5-minútovku), Enter = ďalej (hodina → minúty → Potvrdiť)
+  function tpKey(e) {
+    if (!tp) return;
+    const k = e.key, s = k === 'ArrowRight' || k === 'ArrowUp' ? 1 : k === 'ArrowLeft' || k === 'ArrowDown' ? -1 : 0;
+    if (s) {
+      e.preventDefault();
+      if (tp.mode === 'h') { tp.h = tp.h === null ? (s > 0 ? 12 : 11) : (tp.h + s + 24) % 24; if (tp.m === null) tp.m = 0; }
+      else if (tp.h !== null) { const m = tp.m || 0; tp.m = (((m % 5 ? (s > 0 ? Math.ceil(m / 5) : Math.floor(m / 5)) : m / 5 + s) % 12) + 12) % 12 * 5; }
+      tpPaint(); return;
+    }
+    if (k === 'Enter' || k === ' ') {
+      e.preventDefault();
+      if (tp.mode === 'h') { if (tp.h !== null) { tp.mode = 'm'; tpDraw(); tpFocus(); } }
+      else tpOk();
+    }
+  }
+  function tpMode(m) { if (!tp || (m === 'm' && tp.h === null)) return; tp.mode = m === 'm' ? 'm' : 'h'; tpDraw(); }
+  function tpOk() { if (!tp || tp.h === null) return; tpSet(pad(tp.h) + ':' + pad(tp.m === null ? 0 : tp.m)); }
+  // zelené tlačidlo dole: čas + hneď uložiť formulár (jeho vlastné tlačidlo – rovnaké kontroly ako pri ťuknutí naň).
+  // Formulár medzitým zmizol → hláška, okno ostane (čas sa dá ešte Potvrdiť / Zrušiť).
+  function tpGo() {
+    if (!tp || tp.h === null) return;
+    const b0 = tpGoBtn();
+    if (!b0 || b0.disabled || (tp.id && !document.getElementById(tp.id))) { tpPaint(); toast('Formulár sa medzitým zmenil – skontroluj ho'); return; }
+    const go = tp.go; tpOk();
+    const b = go ? document.getElementById(go) : null;   // po render() je to nové tlačidlo s rovnakým id
+    if (!b || b.disabled) return;
+    b.click();
+    // kontrola formulára neprešla (meno, „do“ po „od“, predbežná…) – hláška je pri tlačidle na konci formulára, často mimo
+    // obrazovky (vyzeralo by to, že sa nič nestalo) → posunúť ju do obrazu. Kontroly bežia hneď pri ťuknutí (pred ukladaním).
+    const e = [...document.querySelectorAll('.ov .err, .ov .warn')].find(x => x.textContent.trim());
+    if (e) try { e.scrollIntoView({ block: 'center' }); } catch (x) {}
+  }
+  function tpClose() { const t = tp; tp = null; tpDrag = 0; tpDraw(); tpHist(); tpBack(t); }
   function tpSet(v) {
-    const t = tp; if (!t) return; tp = null; tpDraw();
-    const el = (t.id && document.getElementById(t.id)) || t.el; if (!el) return;   // políčko mohlo byť medzitým prekreslené
+    const t = tp; if (!t) return; tp = null; tpDrag = 0; tpDraw(); tpHist();
+    // políčko sa medzitým mohlo prekresliť (rovnaké id) – alebo formulár celkom zmizol: vtedy nič nezapisovať do odpojeného políčka
+    const el = t.id ? document.getElementById(t.id) : t.el;
+    if (!el) { toast('Formulár sa medzitým zmenil – čas sa nezapísal'); return; }
     el.value = v;
     ['input', 'change'].forEach(n => el.dispatchEvent(new Event(n, { bubbles: true })));
     render();
+    tpBack(t);
   }
-  // ťuk na políčko: bez fokusu (žiadna klávesnica a prekreslenie nečaká na opustenie políčka) → okno s časom
+  // otvorené z klávesnice (Tab + Enter) → fokus späť na políčko (až po render – ten pri fokuse v políčku čaká)
+  function tpBack(t) { if (t && t.kb) { const el = t.id && document.getElementById(t.id); if (el) try { el.focus({ preventScroll: true }); } catch (e) {} } }
+  // ťuk na políčko: bez fokusu (žiadna klávesnica a prekreslenie nečaká na opustenie políčka) → okno s časom;
+  // z klávesnice (Tab na políčko) Enter / medzerník
   document.addEventListener('mousedown', e => { if (e.target && e.target.closest && e.target.closest('input.tpin')) e.preventDefault(); });
   document.addEventListener('click', e => { const el = e.target && e.target.closest && e.target.closest('input.tpin'); if (el) { e.preventDefault(); tpOpen(el); } });
   // Esc zavrie len výber času – nie aj rozpísaný formulár pod ním (ten zatvára ďalší listener na Esc nižšie)
-  document.addEventListener('keydown', e => { if (tp && e.key === 'Escape') { e.stopImmediatePropagation(); tpClose(); } });
+  document.addEventListener('keydown', e => {
+    if (tp && e.key === 'Escape') { e.stopImmediatePropagation(); tpClose(); return; }
+    if (tp && e.key === 'Tab') { tpTab(e); return; }
+    if (!tp && (e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches && e.target.matches('input.tpin')) { e.preventDefault(); tpOpen(e.target, true); }
+  });
+  // Tab / Shift+Tab dokola len po ovládacích prvkoch okna (okno je na konci stránky – Tab za ním by odišiel z dokumentu)
+  function tpTab(e) {
+    const r = document.getElementById('tpRoot'); if (!r) return;
+    const f = [...r.querySelectorAll('button:not(:disabled), .tpd')], i = f.indexOf(document.activeElement);
+    if (!f.length || !(e.shiftKey ? i <= 0 : i < 0 || i === f.length - 1)) return;
+    e.preventDefault(); try { (e.shiftKey ? f[f.length - 1] : f[0]).focus(); } catch (x) {}
+  }
+  // kým je ciferník otvorený, Tab / Shift+Tab neodíde na tlačidlá pod ním (okno je modálne)
+  document.addEventListener('focusin', e => { const r = tp && document.getElementById('tpRoot'); if (r && e.target && !r.contains(e.target)) tpFocus(); });
   const TPIN ='class="tpin" type="text" readonly inputmode="none" placeholder="--:--" autocomplete="off"';
   // (2026-11-08) hodiny dňa h = hours[dow] → [od, do] v minútach dňa 6–6 (po polnoci 1440+) alebo null = zatvorené.
   // Spoločné pravidlo – ROVNAKÉ ako cpr_day_min (PHP) a dayMin (rezervacia.js) v plugine 1.9.5: „do“ najviac 24:00 (00:00 = polnoc),
@@ -1554,7 +1715,7 @@
         ${r.custom ? `<input id="aWhatT${i}" maxlength="40" value="${esc(r.what)}" placeholder="napíš atrakciu" oninput="af.rows[${i}].what=this.value">` : ''}
         ${af.date === todayKey() ? typeNowLine(r.what, r.st) : ''}
         <div class="row2"><div><label class="f">Od</label><input id="aFrom${i}" ${TPIN} value="${esc(r.from)}" oninput="afRow(${i},'from',this.value)"></div>
-          <div><label class="f">Do</label><input id="aTo${i}" ${TPIN} value="${esc(r.to)}" oninput="afRow(${i},'to',this.value)"></div></div>
+          <div><label class="f">Do</label><input id="aTo${i}" ${TPIN}${i === af.rows.length - 1 ? ' data-go="aSaveBtn"' : ''} value="${esc(r.to)}" oninput="afRow(${i},'to',this.value)"></div></div>
       </div>`;
     };
     return `<div class="ov" onclick="ovBg(event)"><div class="box">
@@ -1571,7 +1732,7 @@
       <p class="hint" style="margin:6px 0">${env === 'live' ? 'Každá atrakcia sa zapíše aj do Objednávok – do poradovníka svojho typu (napr. Biliard), aj s konkrétnym stolom.' : '🧪 V Teste sa do Objednávok nezapisuje.'} Čas 00:00–05:59 = po polnoci.</p>
       ${preSegHtml('af', af.pre)}
       <div class="err">${esc(af.err)}</div>
-      <div class="acts"><button class="btn" onclick="saveAttr()">${af.ids.length ? 'Uložiť zmeny' : af.pre ? '⏳ Predbežne rezervovať' : 'Rezervovať'}</button>${af.ids.length ? '<button class="btn ghost" style="color:var(--red)" onclick="delAttr()">🗑 Zmazať</button>' : ''}<button class="btn ghost" onclick="closeOv()">Zrušiť</button></div>
+      <div class="acts"><button class="btn" id="aSaveBtn" onclick="saveAttr()">${af.ids.length ? 'Uložiť zmeny' : af.pre ? '⏳ Predbežne rezervovať' : 'Rezervovať'}</button>${af.ids.length ? '<button class="btn ghost" style="color:var(--red)" onclick="delAttr()">🗑 Zmazať</button>' : ''}<button class="btn ghost" onclick="closeOv()">Zrušiť</button></div>
     </div></div>`;
   }
   async function saveAttr() {
@@ -1755,14 +1916,14 @@
       <p class="hint" style="margin:0 0 8px">Zaberie všetky hry laser game od – do, na webe budú tieto časy obsadené.</p>
       <label class="f">Deň</label><input id="cDate" type="date" value="${esc(cf.date)}" oninput="cfSet('date',this.value)">
       <div class="row2"><div><label class="f">Od</label><input id="cFrom" ${TPIN} value="${esc(cf.from)}" oninput="cfSet('from',this.value)"></div>
-        <div><label class="f">Do</label><input id="cTo" ${TPIN} value="${esc(cf.to)}" oninput="cfSet('to',this.value)"></div></div>
+        <div><label class="f">Do</label><input id="cTo" ${TPIN} data-go="cSaveBtn" value="${esc(cf.to)}" oninput="cfSet('to',this.value)"></div></div>
       <label class="f">Názov akcie (nepovinné)</label><input id="cName" maxlength="80" enterkeyhint="done" value="${esc(cf.name)}" placeholder="napr. narodeniny, Firma XY" oninput="cfSet('name',this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}">
       <label class="f">Poznámka</label><textarea id="cNote" maxlength="400" oninput="cfSet('note',this.value)" placeholder="napr. počet ľudí, kontakt, záloha…">${esc(cf.note)}</textarea>
       <p class="hint" style="margin:6px 0">Bez názvu sa uloží ako „Uzavretá spoločnosť“. Čas „do“ 00:00–02:00 = po polnoci, neskôr sa nedá.</p>
       ${preSegHtml('cf', cf.pre, true)}
       ${cf.warn ? `<div class="warn" style="margin:8px 0">${cf.warn}</div>` : ''}
       <div class="err">${esc(cf.err)}</div>
-      <div class="acts"><button class="btn" onclick="saveClosed()">${cf.id ? 'Uložiť zmeny' : cf.pre ? '⏳ Predbežne vyrezervovať' : '🔒 Vyrezervovať'}</button>${cf.id ? '<button class="btn ghost" style="color:var(--red)" onclick="cancelClosed()">✕ Zrušiť uzavretú</button>' : ''}<button class="btn ghost" onclick="closeOv()">Zavrieť</button></div>
+      <div class="acts"><button class="btn" id="cSaveBtn" onclick="saveClosed()">${cf.id ? 'Uložiť zmeny' : cf.pre ? '⏳ Predbežne vyrezervovať' : '🔒 Vyrezervovať'}</button>${cf.id ? '<button class="btn ghost" style="color:var(--red)" onclick="cancelClosed()">✕ Zrušiť uzavretú</button>' : ''}<button class="btn ghost" onclick="closeOv()">Zavrieť</button></div>
     </div></div>`;
   }
   async function saveClosed() {
@@ -2925,7 +3086,7 @@
     else if (!loaded && !loadErr) { app.innerHTML = html + '<p class="empty">Načítavam rezervácie…</p>'; return; }
     else html += view === 'cal' ? preBoxHtml() + calHtml() : view === 'sheet' ? preBoxHtml() + sheetHtml() : view === 'play' ? playHtml() : preBoxHtml() + listHtml();
     html += `<p class="empty" style="font-size:12px;margin-top:14px">${env === 'test' ? '🧪 Testovacia časť – sem idú rezervácie z webu, kým je plugin v režime „Test“.' : '🟢 Ostré rezervácie zákazníkov z webu.'} Čo tu pridáš, upravíš alebo zrušíš, sa hneď ukáže na webe (obsadené / voľné časy).</p>
-      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-11-30</footer>`;
+      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-03</footer>`;
     if (f) html += formHtml();
     else if (af) html += attrFormHtml();
     else if (tf) html += tblFormHtml();
@@ -2936,6 +3097,7 @@
     else if (zv) { const z = zrAll().find(x => x.id === zv); if (z) html += zrViewHtml(z); }
     app.innerHTML = applyIcons(html);   // 🎨 nastavené ikonky namiesto pôvodných
     const ov = document.querySelector('.ov'); if (ov && ovScroll) ov.scrollTop = ovScroll;
+    if (tp) tpPaint();   // (2026-12-03) otvorený ciferník: zelené tlačidlo podľa aktuálneho formulára (mohol zmiznúť)
   }
 
   // ---- Firebase ----
