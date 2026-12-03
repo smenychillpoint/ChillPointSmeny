@@ -725,7 +725,7 @@
     <div class="legend" id="legend"></div>
     <footer>Každý deň je otvorený na prihlásenie, kým ho vedúci nezavrie. Potom už zmeny robí iba vedúci.
       <!-- pri nahrávaní na GitHub skontroluj: tento súbor = smeny.html (Smeny); index.html je úvodná stránka; pri každej úprave zmeň dátum -->
-      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-11-30· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
+      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-03· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
   </main>
 
   <!-- všetky nastavenia vedúceho pokope (tlačidlo ⚙ Nastavenia hore); obsah #settingsSection sa sem presunie pri štarte -->
@@ -5327,7 +5327,8 @@
   async function regenCode(name){
     if(notLive()) return;   // (2026-11-28b, G3) zoznam z kópie je bez kódov
     if(!manager||!dbAvailable) return;
-    const code=randomCode(); const list=employees.list.map(e=>e.name===name?{name,code}:e);
+    // (2026-12-03b) {...e,code}: predtým {name,code} – „Nový kód“ zmazal človeku hodinovú sadzbu (wage) → 💰 Výplaty mu rátali hodinovku 0 €
+    const code=randomCode(); const list=employees.list.map(e=>e.name===name?{...e,code}:e);
     if(await writeEmployees(list)) showToast(`Nový kód pre ${name}: ${code}`);
   }
   function doEmployeeLogin(name,code){
