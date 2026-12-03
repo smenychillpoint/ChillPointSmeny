@@ -725,7 +725,7 @@
     <div class="legend" id="legend"></div>
     <footer>Každý deň je otvorený na prihlásenie, kým ho vedúci nezavrie. Potom už zmeny robí iba vedúci.
       <!-- pri nahrávaní na GitHub skontroluj: tento súbor = smeny.html (Smeny); index.html je úvodná stránka; pri každej úprave zmeň dátum -->
-      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-03· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
+      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-03b· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
   </main>
 
   <!-- všetky nastavenia vedúceho pokope (tlačidlo ⚙ Nastavenia hore); obsah #settingsSection sa sem presunie pri štarte -->
@@ -5262,11 +5262,48 @@
     renderMonths();
   }
 
+  // (2026-12-03c) 💰 hodiny, ⏰ čas a 💶 presný trinkgeľ z Uzávierky (meta/payroll/{deň}/h|tm|w/{kľúč mena} – kľúč = ratingKey) a „nedelí sa
+  // o %“ (access/noShareEmps) sú tiež pod menom – bez presunu ostali pod starým: Výplaty ho mali ako cudzie meno bez hodinovky a po dopísaní
+  // hodín pod nové meno sa delil o % aj trinkgeľ dvakrát. Najprv sa NAČÍTAJÚ (najviac 6 s; bez nich sa nepremenuje nič – dá sa zopakovať),
+  // potom sa CELÁ zmena zostaví naraz z aktuálneho stavu a hneď zapíše (predtým sa zostavila pred čakaním a prepísala, čo sa medzitým
+  // zmenilo – prihlásenie na smenu, sadzba, kód). Presúva sa po celých dňoch: deň, kde nové meno už niečo má, ostane celý pod starým.
+  let renaming=false;
   async function renameEmployee(oldName, newName){
     newName=(newName||'').trim().replace(/\s+/g,' ');
     if(!manager||!dbAvailable||!newName||newName===oldName) return;
     if(newName.length>60){ showToast('Meno je príliš dlhé (max. 60 znakov).'); return; }
     if(employees.list.some(e=>e.name!==oldName && e.name.toLowerCase()===newName.toLowerCase())){ showToast('Toto meno už existuje'); return; }
+    if(renaming){ showToast('Ešte sa premenúva – chvíľu počkaj.'); return; }
+    renaming=true;
+    try{ await renameEmployeeGo(oldName, newName); } finally { renaming=false; }
+  }
+  async function renameEmployeeGo(oldName, newName){
+    const onceT=p=>Promise.race([rtdb.ref(p).once('value').then(s=>s.val()), new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),6000))]);
+    // (2026-12-03c) po potvrdení „pod novým menom už niečo je“ sa načíta ZNOVA: kým bolo okno otvorené, mohli prísť zmeny z iných zariadení
+    // (prihlásenie na smenu, oprava hodín) – zmena sa zostaví až z nich. Ak pod novým menom medzitým pribudlo ešte niečo, opýta sa znova.
+    let okSig=null;
+    for(let pass=0; pass<3; pass++){
+    let pr, ns;
+    try{ [pr, ns]=await Promise.all([onceT('meta/payroll'), onceT('access/noShareEmps')]); }
+    catch(e){ showToast('Premenovanie sa neuložilo – nepodarilo sa načítať hodiny z Uzávierky. Skús znova, keď bude internet.', 6000); return; }
+    // počas čakania sa mohlo zmeniť (odhlásenie, iné zariadenie premenovalo / pridalo meno)
+    if(!manager||!dbAvailable) return;
+    if(!employees.list.some(e=>e.name===oldName)){ showToast('Zoznam zamestnancov sa medzitým zmenil – skús znova.'); return; }
+    if(employees.list.some(e=>e.name!==oldName && e.name.toLowerCase()===newName.toLowerCase())){ showToast('Toto meno už existuje'); return; }
+    const pk0=ratingKey(oldName), pk1=ratingKey(newName), PF=['h','tm','w'];
+    const payHas=(d,k)=>PF.some(f=>{ const v=((d||{})[f]||{})[k]; return v!==undefined && v!==null; });
+    const nsArr=(Array.isArray(ns)?ns:Object.values(ns||{})).filter(x=>typeof x==='string');
+    // pod novým menom už niečo je (bývalý zamestnanec s rovnakým menom) → pripísalo by sa tomuto človeku
+    { const prev=Object.keys(pr||{}).filter(day=>payHas(pr[day],pk1)).sort(), ha=hubAccess||{};
+      const nsHas=nsArr.includes(newName), haHas=!!(ha.e||{})[pk1] || !!(ha.rezWho||{})[pk1], sig=JSON.stringify([prev, nsHas, haHas]);
+      if((prev.length || nsHas || haHas) && sig!==okSig){
+        if(pass===2) break;   // už 3. okno – zmeny neprestávajú, OK by sa aj tak zahodilo → hláška nižšie
+        if(!confirm(`Pod menom „${newName}“ už niečo je – asi po bývalom zamestnancovi s rovnakým menom:`
+          + (prev.length?`\n• hodiny v Uzávierke z ${prev.length} ${plural(prev.length,'dňa','dní','dní')} (posledný ${fmtDayNum(prev[prev.length-1])} ${prev[prev.length-1].slice(0,4)})`:'')
+          + (nsHas?'\n• nastavenie „nedelí sa o %“':'') + (haHas?'\n• prístupy na úvode':'')
+          + `\n\nPo premenovaní by sa to pripísalo tomuto človeku. Radšej zvoľ iné meno (napr. s priezviskom).\n\nPremenovať aj tak?`)) return;
+        okSig=sig; continue;   // znova načítať (zmeny počas okna)
+      } }
     const list=employees.list.map(e=>e.name===oldName ? {...e, name:newName} : e);
     const patch={ 'employees/list': list };
     Object.keys(flex||{}).forEach(id=>{ if(flex[id] && flex[id].from===oldName) patch[`flex/${id}/from`]=newName; });
@@ -5297,11 +5334,34 @@
     if(pnotes[rk]!==undefined){ patch['privateNotes/'+ratingKey(newName)]=pnotes[rk]; patch['privateNotes/'+rk]=null; }
     // prístupy z úvodu a „kto vidí rezervácie“ sú pod menom: bez presunu by po premenovaní zákaz prestal platiť a povolenie zmizlo
     { const nk=ratingKey(newName), ha=hubAccess||{}; if((ha.e||{})[rk]){ patch['settings/hubAccess/e/'+nk]=ha.e[rk]; patch['settings/hubAccess/e/'+rk]=null; } if((ha.rezWho||{})[rk]){ patch['settings/hubAccess/rezWho/'+nk]=true; patch['settings/hubAccess/rezWho/'+rk]=null; } }
+    // (2026-12-03c) aj potvrdenie účasti (schedule/days/{deň}/cf/{kľúč}), prečítané oznamy (noticeAcks/{id}/{kľúč}) a úlohy priradené menom
+    // (todos/{id}/assignee) – bez presunu by nové meno vyzeralo nepotvrdené (appka by pýtala potvrdenie znova), oznamy ako nečítané a úlohy
+    // „→ staré meno“ by nevidel ani nemohol odškrtnúť. Už existujúce pod novým menom sa neprepíše.
+    { const nk=ratingKey(newName);
+      Object.keys(schedule.days||{}).forEach(k=>{ const cf=(schedule.days[k]||{}).cf||{}; if(cf[rk]===true){ if(cf[nk]!==true) patch[`schedule/days/${k}/cf/${nk}`]=true; patch[`schedule/days/${k}/cf/${rk}`]=null; } });
+      Object.keys(noticeAcks||{}).forEach(id=>{ const a=noticeAcks[id]||{}, v=a[rk]; if(typeof v==='number'){ if(typeof a[nk]!=='number') patch[`noticeAcks/${id}/${nk}`]=v; patch[`noticeAcks/${id}/${rk}`]=null; } }); }
+    // úlohy zvlášť AŽ PO premenovaní: úlohu medzitým zmazanú na inom zariadení by pravidlo todos/$id (text, createdAt) zamietlo – v spoločnej
+    // zmene by zlyhalo celé premenovanie
+    const todoPatch={};
+    Object.keys(todos||{}).forEach(id=>{ if(todos[id] && todos[id].assignee===oldName) todoPatch[`todos/${id}/assignee`]=newName; });
+    // 💰 hodiny z Uzávierky po celých dňoch (načítané vyššie) + „nedelí sa o %“ – v tej istej zmene, bez čakania medzi zostavením a zápisom
+    let payDays=0, payConf=0;
+    Object.keys(pr||{}).forEach(day=>{ const d=pr[day]||{};
+      if(!payHas(d,pk0)) return;
+      if(payHas(d,pk1)){ payConf++; return; }   // nové meno tu už niečo má → celý deň ostane pod starým menom (Uzávierka ho ukáže s ⚠)
+      PF.forEach(f=>{ const v=(d[f]||{})[pk0]; if(v!==undefined && v!==null){ patch[`meta/payroll/${day}/${f}/${pk1}`]=v; patch[`meta/payroll/${day}/${f}/${pk0}`]=null; } });
+      payDays++; });
+    if(nsArr.includes(oldName)) patch['access/noShareEmps']=[...new Set(nsArr.map(n=>n===oldName?newName:n))];
     try{
       await rtdb.ref().update(patch);   // zoznam aj všetky smeny sa zmenia naraz
-      showToast(`Premenované na ${newName}` + (days?` (upravených dní: ${days})`:''), 3000);
+      showToast(`Premenované na ${newName}` + (days?` (upravených dní: ${days})`:'') + (payDays?` · hodiny v Uzávierke: ${payDays} ${plural(payDays,'deň','dni','dní')}`:'')
+        + (payConf?` · ⚠ ${payConf} ${plural(payConf,'deň ostal','dni ostali','dní ostalo')} pod starým menom (nové meno tam už malo hodiny) – skontroluj v Uzávierke`:''), payConf?6000:3000);
       logEvent('', `Premenovaný zamestnanec: ${oldName} → ${newName}`);
-    }catch(e){ showToast('Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); }
+    }catch(e){ showToast('Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); return; }
+    if(Object.keys(todoPatch).length){ try{ await rtdb.ref().update(todoPatch); }catch(e){ showToast(`Premenované na ${newName} · ⚠ úlohy priradené menom sa nepodarilo preradiť – skontroluj ich v Úlohách.`, 6000); } }
+    return;
+    }
+    showToast('Údaje sa počas potvrdzovania stále menia – skús premenovať znova.');
   }
   async function removeEmployeeName(name){
     if(!manager||!dbAvailable) return;
