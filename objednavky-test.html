@@ -262,7 +262,7 @@ try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vy
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-03d</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-04</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -1571,47 +1571,77 @@ async function seedIfEmpty() {
 // mesiaci (31. 1. → od 1. 12.). Živo sa aj tak sťahujú len posledné ~2 dni (staršie na požiadanie), mobily sa tým nespomalia.
 const PAID_KEEP_DAYS = 63;
 // (2026-12-03d) upratovanie je automatické – jeho zápisy sa nerátajú medzi neuložené (quietW, aj ten neskorší v .then)
+// (2026-12-04) doplnkové mapy (meta/payroll, meta/guests, meta/soldOut, meta/tempGone) majú vlastné odbery a pri prvom upratovaní (tryRender,
+// hneď ako prídu hlavné dáta) zvyčajne ešte nie sú načítané → ich upratovanie sa v celej relácii preskočilo a databáza pomaly rástla. Teraz
+// sa každá uprace aj neskôr – RAZ, keď príde (pruneAux z jej odberu aj z tryRender; len vedúci, so známym časom servera, po prvom upratovaní).
+// auxIn[k] = mapa prišla z TOHTO odberu (pri odhlásení sa vynuluje – stará kópia nesmie nič zmazať), auxDone[k] = v tomto prihlásení už
+// upratovaná (ďalšie zmeny mapy upratovanie nespúšťajú).
+let auxIn = {}, auxDone = {};
 function prune() { if (isManager) quietW(pruneNow); }
-function pruneNow() {
+function pruneAux() {
+  if (!isManager || !pruned || serverOffset === null || !liveReady() || !Object.keys(auxIn).some(k => !auxDone[k])) return;
+  // tiché ako prune – inak by sa rátali medzi neuložené (🏠 by čakal, prehliadač by sa pýtal). Beží v odbere aj v tryRender → chyba
+  // upratovania nesmie zastaviť zvyšok (prekreslenie, staré rezervácie, okno platieb); auxDone je už nastavené, neopakuje sa
+  try { quietW(() => pruneNow(true)); } catch (e) { console.warn('[upratovanie] doplnkové mapy', e); }
+}
+// late = len doplnkové mapy, ktoré prišli po prvom upratovaní (objednávky, lístky a nástenka sa upratujú len raz – v prvom)
+function pruneNow(late) {
   if (!isManager) return;
-  const u = {}, limit = now() - PAID_KEEP_DAYS * 864e5;
-  S.orders.forEach(o => { if (o.status === 'zaplatena' && o.paidAt < limit) u[o.id] = null; });
-  // (2026-11-26) staré zaplatené už v S.orders nie sú (živé sú len posledné ~2 dni) → nájde ich dopyt podľa paidAt
-  if (ordMode === 'idx') ordQ().startAt(0).endAt(limit).once('value').then(s => {
-    const old = {}; Object.entries(s.val() || {}).forEach(([k, o]) => { if (o && o.status === 'zaplatena' && o.paidAt < limit) old[k] = null; });
-    if (Object.keys(old).length) return quietW(() => db.ref('orders').update(old));
-  }).catch(() => {});
-  // (2026-11-07) 💶 lístky k zaplateným (peniaze sú v platbe): odnesené pred viac ako 12 h a všetky staršie ako 48 h
-  const tkLimit = now() - 12 * 3600e3, tkMax = now() - 48 * 3600e3;
-  S.orders.forEach(o => { if (isTicket(o) && ((o.status === 'vydana' && (o.vydanaAt || o.createdAt || 0) < tkLimit) || (o.createdAt || 0) < tkMax)) u[o.id] = null; });
-  // lístok s tableId (zapísala ho stará verzia appky skôr, než platili nové pravidlá) → preč z účtu stola
-  S.orders.forEach(o => { if (isTicket(o) && o.tableId && u[o.id] !== null) u[o.id + '/tableId'] = null; });
-  if (Object.keys(u).length) db.ref('orders').update(u).catch(() => {});
-  // zdieľané výplaty (hodiny, trinkgeľ) staršie ako 120 dní sa zmažú
-  const plimit = dateKey(new Date(now() - 120 * 864e5)), up = {};
-  Object.keys(sharedPay || {}).forEach(day => { if (day < plimit) up[day] = null; });
-  if (Object.keys(up).length) db.ref('meta/payroll').update(up).catch(() => {});
+  // doplnková mapa k sa uprace, len keď už prišla; neskoré upratovanie len tá, ktorá v tomto prihlásení ešte upratovaná nebola
+  const aux = k => !!auxIn[k] && !(late && auxDone[k]) && (auxDone[k] = true);
+  if (!late) {
+    const u = {}, limit = now() - PAID_KEEP_DAYS * 864e5;
+    S.orders.forEach(o => { if (o.status === 'zaplatena' && o.paidAt < limit) u[o.id] = null; });
+    // (2026-11-26) staré zaplatené už v S.orders nie sú (živé sú len posledné ~2 dni) → nájde ich dopyt podľa paidAt
+    if (ordMode === 'idx') ordQ().startAt(0).endAt(limit).once('value').then(s => {
+      const old = {}; Object.entries(s.val() || {}).forEach(([k, o]) => { if (o && o.status === 'zaplatena' && o.paidAt < limit) old[k] = null; });
+      if (Object.keys(old).length) return quietW(() => db.ref('orders').update(old));
+    }).catch(() => {});
+    // (2026-11-07) 💶 lístky k zaplateným (peniaze sú v platbe): odnesené pred viac ako 12 h a všetky staršie ako 48 h
+    const tkLimit = now() - 12 * 3600e3, tkMax = now() - 48 * 3600e3;
+    S.orders.forEach(o => { if (isTicket(o) && ((o.status === 'vydana' && (o.vydanaAt || o.createdAt || 0) < tkLimit) || (o.createdAt || 0) < tkMax)) u[o.id] = null; });
+    // lístok s tableId (zapísala ho stará verzia appky skôr, než platili nové pravidlá) → preč z účtu stola
+    S.orders.forEach(o => { if (isTicket(o) && o.tableId && u[o.id] !== null) u[o.id + '/tableId'] = null; });
+    if (Object.keys(u).length) db.ref('orders').update(u).catch(() => {});
+  }
+  // zdieľané výplaty (hodiny, trinkgeľ) staršie ako 120 dní sa zmažú (💰 Výplaty potrebujú celý minulý mesiac – 120 dní stačí, nemeniť na menej)
+  if (aux('pay')) {
+    const plimit = dateKey(new Date(now() - 120 * 864e5)), up = {};
+    Object.keys(sharedPay || {}).forEach(day => { if (day < plimit) up[day] = null; });
+    if (Object.keys(up).length) db.ref('meta/payroll').update(up).catch(() => {});
+  }
   // zabudnuté mená k účtom: stôl už neexistuje, alebo je bez účtu a meno je staršie ako 12 hodín
-  const ug = {}, glimit = now() - 12 * 3600e3;
-  Object.keys(tableGuests || {}).forEach(id => {
-    const g = tableGuests[id] || {};
-    if (!S.tables.some(t => t.id === id) || (!tableOrders(id).length && (g.t || 0) < glimit)) ug[id] = null;
-  });
-  if (Object.keys(ug).length) db.ref('meta/guests').update(ug).catch(() => {});
+  if (aux('guests')) {
+    const ug = {}, glimit = now() - 12 * 3600e3;
+    Object.keys(tableGuests || {}).forEach(id => {
+      const g = tableGuests[id] || {};
+      if (!S.tables.some(t => t.id === id) || (!tableOrders(id).length && (g.t || 0) < glimit)) ug[id] = null;
+    });
+    if (Object.keys(ug).length) db.ref('meta/guests').update(ug).catch(() => {});
+  }
   // 🚫 vypredané z minulých dní sa zmažú (platí len v ten pracovný deň)
-  const us = {}; Object.keys(soldOut || {}).forEach(id => { if (!soldOut[id] || soldOut[id].day !== bizTodayISO()) us[id] = null; });
-  if (Object.keys(us).length) db.ref('meta/soldOut').update(us).catch(() => {});
+  if (aux('soldOut')) {
+    const us = {}; Object.keys(soldOut || {}).forEach(id => { if (!soldOut[id] || soldOut[id].day !== bizTodayISO()) us[id] = null; });
+    if (Object.keys(us).length) db.ref('meta/soldOut').update(us).catch(() => {});
+  }
   // dočasné stoly, ktoré už nie sú potrebné (zaplatené / nepoužité 3 h), zmaže vedúci (mazať stoly smie len on)
-  const ut = {};
-  S.tables.forEach(t => { if (t.temp && !tempTableAlive(t) && t.id !== tableId) ut[t.id] = null; });
-  if (Object.keys(ut).length) db.ref('tables').update(ut).catch(() => {});
-  const ugone = {};
-  Object.keys(tempGone || {}).forEach(id => { if (!S.tables.some(t => t.id === id) || ut[id] === null) ugone[id] = null; });
-  if (Object.keys(ugone).length) db.ref('meta/tempGone').update(ugone).catch(() => {});
+  // (2026-12-04) keď tempGone príde neskôr, stoly sa prejdú ešte raz – dočasný stôl, ktorý čašník skryl (tempGone), je nepotrebný až s ňou
+  const gone = aux('tempGone'), ut = {};
+  if (!late || gone) {
+    S.tables.forEach(t => { if (t.temp && !tempTableAlive(t) && t.id !== tableId) ut[t.id] = null; });
+    if (Object.keys(ut).length) db.ref('tables').update(ut).catch(() => {});
+  }
+  if (gone) {
+    const ugone = {};
+    Object.keys(tempGone || {}).forEach(id => { if (!S.tables.some(t => t.id === id) || ut[id] === null) ugone[id] = null; });
+    if (Object.keys(ugone).length) db.ref('meta/tempGone').update(ugone).catch(() => {});
+  }
   // vybavené položky z nástenky staršie ako 7 dní sa potichu zmažú (mazanie smie len vedúci, preto len tu)
-  const ub = {}, blimit = now() - 7 * 864e5;
-  S.board.forEach(b => { if (b.done && b.doneAt && b.doneAt < blimit) ub[b.id] = null; });
-  if (Object.keys(ub).length) db.ref('board').update(ub).catch(() => {});
+  if (!late) {
+    const ub = {}, blimit = now() - 7 * 864e5;
+    S.board.forEach(b => { if (b.done && b.doneAt && b.doneAt < blimit) ub[b.id] = null; });
+    if (Object.keys(ub).length) db.ref('board').update(ub).catch(() => {});
+  }
 }
 
 // ---------- ⚡ (2026-11-26) objednávky: zaplatené zo starších dní až na požiadanie ----------
@@ -1723,6 +1753,7 @@ function tryRender() {
   if (pendTable) { const id = pendTable; pendTable = null; if (role === 'casnik' && S.tables.some(t => t.id === id)) openTable(id); else toast('Ten stôl už nie je v zozname stolov'); }
   checkClock();
   if (!pruned && serverOffset !== null) { pruned = true; prune(); }
+  else pruneAux();   // (2026-12-04) doplnková mapa, ktorá prišla, kým čas servera / hlavné dáta neboli známe (raz za mapu)
   if (serverOffset !== null) { expireOldQueue(); ordPaidCheck(); }
 }
 // (2026-11-19) 🧹 rezervácia z dňa, ktorý už skončil (pracovný deň 6:00–6:00), sa sama zmaže – želanie majiteľa (staré
@@ -1843,15 +1874,16 @@ function connect() {
       // prihlásení sa pripojili druhýkrát (každá ich zmena potom spustila prekreslenie 2×, 3×…)
       // (2026-11-26) aj doplnkové mapy (predtým ich vynulovali chybové callbacky neodpojených odberov): stará kópia soldOut by pri
       // ďalšom prihlásení vedúceho v prune() zmazala dnešné „vypredané“ skôr, než príde čerstvá
-      if (listening) { DATA_PATHS.forEach(p => db.ref(p).off()); ordersOff(); tableGuests = {}; sharedPay = {}; sharedPayLoaded = false; sharedPayErr = false; soldOut = {}; tempGone = {}; staffTables = {}; hubAccess = {}; listening = false; }
-      live = { tables: null, menu: null, orders: null, categories: null, employees: null, access: null, queue: null, attractions: null, sessions: null, queueLog: null, board: null }; pruned = false;
+      // (2026-12-04) auxIn s nimi: kým neprídu z nového odberu, neskoré upratovanie (pruneAux) ich nechá tak
+      if (listening) { DATA_PATHS.forEach(p => db.ref(p).off()); ordersOff(); tableGuests = {}; sharedPay = {}; sharedPayLoaded = false; sharedPayErr = false; soldOut = {}; tempGone = {}; staffTables = {}; hubAccess = {}; auxIn = {}; listening = false; }
+      live = { tables: null, menu: null, orders: null, categories: null, employees: null, access: null, queue: null, attractions: null, sessions: null, queueLog: null, board: null }; pruned = false; auxDone = {};
       // Nikto nie je prihlásený - skús automaticky prihlásiť toto zariadenie na spoločný účet, nech
       // zamestnanec nemusí poznať žiadne heslo (identifikuje sa až potom menom + svojím kódom).
       if (!wantManagerLogin && !deviceLoginAttempted) attemptDeviceLogin();
       else render();
       return;
     }
-    deviceLoginAttempted = false; deviceLoginFailed = false; wantManagerLogin = false; pruned = false;
+    deviceLoginAttempted = false; deviceLoginFailed = false; wantManagerLogin = false; pruned = false; auxDone = {};
     render();
     // ⚡ (2026-11-26) zmena účtu bez odhlásenia (vedúci sa prihlási na zariadení zamestnancov): odbery už bežia a oba účty čítajú
     // tie isté uzly → nepripájať znova (predtým sa pripojilo 18 odberov druhýkrát, 18× celé prekreslenie naraz a potom každá
@@ -1876,16 +1908,17 @@ function connect() {
     // mená k účtom stolov (nepovinné - keď sa nenačítajú, appka funguje ďalej bez nich)
     // ⚡ (2026-11-26) tieto doplnkové uzly do S nevstupujú → auxChanged() len prekreslí (zlúčené), nie celé onData. Predtým každý z nich
     // po prvom vykreslení spustil celé onData + render (7× za sebou, na lacnom mobile 1–4 s zamrznutia po otvorení).
-    db.ref('meta/guests').on('value', s => { tableGuests = s.val() || {}; auxChanged(); }, () => { tableGuests = {}; });
-    db.ref('meta/tempGone').on('value', s => { tempGone = s.val() || {}; auxChanged(); }, () => { tempGone = {}; });
+    // (2026-12-04) auxIn + pruneAux: mapa, ktorá príde po prvom upratovaní, sa uprace raz teraz (inak až v niektorej ďalšej relácii)
+    db.ref('meta/guests').on('value', s => { tableGuests = s.val() || {}; auxIn.guests = true; auxChanged(); pruneAux(); }, () => { tableGuests = {}; });
+    db.ref('meta/tempGone').on('value', s => { tempGone = s.val() || {}; auxIn.tempGone = true; auxChanged(); pruneAux(); }, () => { tempGone = {}; });
     db.ref('meta/staffTables').on('value', s => { staffTables = s.val() || {}; auxChanged(); }, () => { staffTables = {}; });
-    db.ref('meta/soldOut').on('value', s => { soldOut = s.val() || {}; auxChanged(); }, () => { soldOut = {}; });
+    db.ref('meta/soldOut').on('value', s => { soldOut = s.val() || {}; auxIn.soldOut = true; auxChanged(); pruneAux(); }, () => { soldOut = {}; });
     // % z tržby: pred načítaním hlavných dát (S.access) sa nič nezapisuje – onData ho zavolá samo
     db.ref('meta/payPct').on('value', s => { sharedPayPct = s.val(); sharedPayPctLoaded = true; if (liveReady()) sharePayPctIfNeeded(); auxChanged(); }, () => {});
     db.ref('settings/hubAccess').on('value', s => { hubAccess = s.val() || {}; auxChanged(); }, () => { hubAccess = {}; });
     // výplaty (hodiny + trinkgeľ) zdieľané medzi zariadeniami; pri prvom načítaní sa prenesú staré lokálne údaje
     let payFirst = true;
-    db.ref('meta/payroll').on('value', s => { sharedPay = s.val() || {}; sharedPayLoaded = true; sharedPayErr = false; if (payFirst) { payFirst = false; migrateLocalPayroll(); } auxChanged(); }, () => { sharedPay = {}; sharedPayLoaded = true; sharedPayErr = true; auxChanged(); });
+    db.ref('meta/payroll').on('value', s => { sharedPay = s.val() || {}; sharedPayLoaded = true; sharedPayErr = false; auxIn.pay = true; if (payFirst) { payFirst = false; migrateLocalPayroll(); } auxChanged(); pruneAux(); }, () => { sharedPay = {}; sharedPayLoaded = true; sharedPayErr = true; auxChanged(); });
     listening = true;
   });
 }
