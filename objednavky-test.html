@@ -174,6 +174,8 @@ body:has(.login:not(.hide)){overflow:hidden}
 .vydh{font-weight:700;color:var(--muted);font-size:11.5px;cursor:default;margin-top:6px}
 @media (max-width:380px){.vyr{grid-template-columns:minmax(0,1fr) 54px 74px 78px;gap:4px;padding:10px 8px;font-size:13px}.vyh{font-size:11.5px}.vyday{grid-template-columns:minmax(0,1fr) 34px 66px 56px 70px;font-size:11.5px}.vydh{font-size:11px}.vyd{padding:6px 8px 12px}}
 @media (max-width:340px){.vyday{grid-template-columns:minmax(0,1fr) 30px 60px 52px 64px;gap:3px;font-size:11px}.vydh{font-size:10.5px}}
+/* (2026-12-03d) 💰 Výplaty ako samostatná stránka (objednavky.html?vyplaty): bez záložiek a odkazov Objednávok */
+.vy-alone .tabs,.vy-alone #resLinkBox{display:none!important}
 .hide{display:none!important}
 /* PIN / kód: bodky ako pri hesle, ale nie je to políčko na heslo (prehliadač neponúka uložené heslá) */
 .pinmask{-webkit-text-security:disc;text-security:disc}
@@ -191,6 +193,8 @@ body:has(.login:not(.hide)){overflow:hidden}
   if (!N || !('serviceWorker' in N)) return;
   // (2026-12-03c) značka 💰 Výplát (cpVy) sa nepočíta – obnovenie ju zachová a Výplaty vráti; st(true) bez strážneho záznamu: po obnovení
   // na podobrazovke appka osirelú stráž sama odoberie (history.back) – to nie je „otvorené okno“, obnoviť sa smie (pridanie stráže nie)
+  // (2026-12-03d) značky dňa Uzávierky (cpUz, cpVyD) sa POČÍTAJÚ: appka ich pri návrate (zo samostatnej stránky Výplat / do nej) použije a hneď
+  // zmaže – obnovenie by ten deň už nevrátilo, preto sa vtedy neobnovuje (len hláška, nová verzia pri ďalšom otvorení)
   var st = function (g) { try { var s = H.state; if (s && typeof s === 'object' && ('cpVy' in s || (g && 'cpGuard' in s))) { s = Object.assign({}, s); delete s.cpVy; if (g) delete s.cpGuard; if (!Object.keys(s).length) s = null; } return JSON.stringify(s); } catch (er) { return '?'; } };
   var u0 = L.href, w0 = Date.now(), h0 = H.length, s0 = st(), s0g = st(true), touched = false;   // w0: aj nástenné hodiny (performance.now v spánku mobilu môže stáť)
   ['pointerdown', 'mousedown', 'touchstart', 'click', 'keydown', 'input', 'change', 'compositionstart', 'wheel'].forEach(function (t) {
@@ -234,8 +238,8 @@ body:has(.login:not(.hide)){overflow:hidden}
     <button id="backBtn" class="back hide">‹ Stoly</button>
     <h1 id="title">Objednávky</h1>
     <!-- Smeny aj Chýba/Kúpiť sú na úvodnej stránke - tu len domček späť na úvod -->
-    <a href="./" class="back" style="text-decoration:none" title="Späť na úvodnú stránku">🏠 Úvod</a>
-    <button id="viewAsBack" class="back hide" style="background:#1f6f43;color:#fff" title="Zobrazuješ ako zamestnanec – ťukni pre návrat ako vedúci" onclick="try{localStorage.removeItem('cp_viewAs');localStorage.removeItem('cp_myname');localStorage.setItem('waiter',JSON.stringify(''))}catch(e){};location.reload()">👁</button>
+    <a href="./" class="back" style="text-decoration:none" title="Späť na úvodnú stránku" onclick="return homeLeave()">🏠 Úvod</a>
+    <button id="viewAsBack" class="back hide" style="background:#1f6f43;color:#fff" title="Zobrazuješ ako zamestnanec – ťukni pre návrat ako vedúci" onclick="if(typeof viewAsBack==='function'){viewAsBack();return}try{localStorage.removeItem('cp_viewAs');localStorage.removeItem('cp_myname');localStorage.setItem('waiter',JSON.stringify(''))}catch(e){};location.reload()">👁</button>
     <button id="logoutTop" class="back" onclick="logout()" title="Odhlásiť toto zariadenie">⎋</button>
     <span id="conn" class="conn">●</span>
   </div>
@@ -248,11 +252,17 @@ body:has(.login:not(.hide)){overflow:hidden}
     <button data-role="nastavenia" id="tabNastavenia" class="hide">Nastavenia</button>
   </nav>
 </header>
+<script>
+// (2026-12-03d) 💰 samostatná stránka Výplat (?vyplaty, starý odkaz #vyplaty): bez záložiek a s nadpisom hneď, ešte kým sa načítava
+// Firebase (inak na chvíľu Objednávky so záložkami). Rovnaké výrazy ako v štartovom bloku na konci skriptu (ten rozhoduje naozaj).
+try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vyplaty(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/.test(location.hash)) {
+  document.documentElement.classList.add('vy-alone'); document.getElementById('title').textContent = '💰 Výplaty'; document.title = '💰 Výplaty'; } } catch (e) {}
+</script>
 <main id="app"></main>
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-03c</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-03d</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -389,6 +399,12 @@ let q = '';                  // hľadanie v menu
 // Nastavenia (stoly/menu) smie meniť len vedúci - rovnaký účet ako v appke na smeny.
 const MANAGER_EMAIL = 'chillpoint2015@gmail.com';
 let isManager = false;
+// (2026-12-03d) prvé onAuthStateChanged už prišlo – dovtedy sa nič nekreslí (render). Inak napr. udalosť z inej karty (storage → draftResync)
+// vykreslila appku s isManager = false: vedúceho to vyhodilo zo samostatnej stránky 💰 Výplat a uloženú Uzávierku prepísalo na Stoly.
+let authKnown = false;
+// (2026-12-03d) Uzávierka obnovená pri štarte zo značky cpUz (Späť zo samostatnej stránky Výplat) – len pre vedúceho. Keď sa ukáže, že je
+// prihlásený niekto iný (zariadenie na bare), vráti sa uložená obrazovka (napr. Bar kvôli pípaniu), nie natrvalo Stoly.
+let uzFromMark = false;
 // Spoločný "zariadenie" účet - appka sa ním prihlási do Firebase automaticky na pozadí, aby zamestnanci
 // nemuseli poznať žiadny e-mail/heslo. Oni sa potom identifikujú len svojím menom + PIN kódom (rovnaký
 // kód, aký majú aj vo Smenách). Tento účet treba raz vytvoriť vo Firebase konzole (Authentication → Users
@@ -488,14 +504,41 @@ if (typeof firebase === 'undefined' || !firebase.auth || !firebase.database) {
 }
 if (!firebase.apps.length) { firebase.initializeApp(window.FIREBASE_CONFIG); cpFastAuth(); }   // (2026-11-26) zvyčajne už hore v hlavičke
 const auth = firebase.auth(), db = firebase.database();
+// (2026-12-03d) Zápisy, ktoré server ešte nepotvrdil. Firebase ich drží LEN v pamäti tejto stránky (na disk nie) – odchodom na inú stránku by
+// sa stratili (bez internetu, alebo mŕtve spojenie po prebudení mobilu, kým o ňom Firebase nevie). Pred odchodom sa preto na ne čaká
+// (navLeaveSafe, 🏠 homeLeave), Späť / zatvorenie sa opýta (beforeunload), pageshow nenačíta znova. Ráta sa KAŽDÝ zápis (set / update / remove /
+// transaction / push s hodnotou – obalené na spoločnom prototype odkazov Firebase); výplaty aj výslovne cez payW (keby prototyp nebol).
+// Okrem automatických (quietW: seedIfEmpty pri každom štarte vedúceho, prune, staré rezervácie, história zmazaných) – nie sú od človeka,
+// keď sa stratia, urobia sa znova; inak by bez internetu stránka stále „ukladala“ (🏠 by neodišiel, prehliadač by sa pýtal).
+let payUnacked = 0, payQuiet = 0;
+const payWs = new WeakSet();   // ten istý zápis sa ráta raz (výslovné payW + obalený prototyp)
+function quietW(fn) { payQuiet++; try { return fn(); } finally { payQuiet--; } }
+function payW(p) {
+  if (!p || (typeof p !== 'object' && typeof p !== 'function') || payWs.has(p)) return p;
+  payWs.add(p); payUnacked++;
+  const d = () => { payUnacked = Math.max(0, payUnacked - 1); };
+  try { p.then(d, d); } catch (e) { d(); }
+  return p;
+}
+try {
+  const RP = (firebase.database.Reference && firebase.database.Reference.prototype) || Object.getPrototypeOf(db.ref());
+  if (RP && RP !== Object.prototype) ['set', 'update', 'remove', 'transaction', 'push'].forEach(k => {
+    const f = RP[k]; if (typeof f !== 'function' || f.cpW) return;
+    const w = function () { const r = f.apply(this, arguments); if (!payQuiet && (k !== 'push' || arguments[0] !== undefined) && r && typeof r.then === 'function') payW(r); return r; };
+    w.cpW = true; RP[k] = w;
+  });
+} catch (e) {}
 // (2026-11-26) stránka vrátená z pamäte prehliadača (Späť, bfcache – hlavne Safari) by ukazovala staré účty → radšej načítať znova
 // Bez internetu, s rozpísaným košíkom alebo počas platby sa nenačítava – čakajúce zápisy Firebase by sa stratili (pošle ich sám po pripojení)
 window.addEventListener('pageshow', e => {
   if (!e.persisted) return;
+  navLeaveEnd(); clearTimeout(navWaitT); navWaitT = 0;   // (2026-12-03d) návrat z bfcache po odchode na inú stránku (💰 Výplaty ↔ Objednávky)
   draftResync();   // (2026-11-30b) rozpísané z úložiska; košík, ktorý sa medzitým odoslal v inom okne, zmizne
   // (2026-11-30b) ani počas odosielania (flying) – čakajúci zápis by sa novým načítaním zahodil
   const draft = cart.length || flying.size || qForm.name || qForm.time || qForm.note || qfS.name || qfS.table || qfS.time || Object.keys(stPick).length || finishSessionId;
-  if (isOnline && !draft && !payBusy && !paidNowSaving && !finishingSession && !qcSaving) location.reload(); else safeRender();   // safeRender nechá rozpísanú sumu „Ukončiť“
+  // (2026-12-03d) ani keď server ešte nepotvrdil nejaký zápis (payUnacked) – nové načítanie by ho zahodilo
+  if (isOnline && !draft && !payUnacked && !payBusy && !paidNowSaving && !finishingSession && !qcSaving) location.reload();
+  else { vyMarksDropDay(); safeRender(); }   // safeRender nechá rozpísanú sumu „Ukončiť“; značky dňa už netreba (obrazovka je tá zo značky)
 });
 // dnešný dátum vo formáte YYYY-MM-DD podľa lokálneho času (nie UTC, ako by dal toISOString())
 const todayISO = () => { const d = new Date(now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -735,7 +778,7 @@ function loadDelLog() {
     const v = s.val() || {}, limit = now() - 60 * 864e5, old = {};
     // (2026-11-05) staré záznamy maže len so známym časom servera
     if (serverOffset !== null) Object.keys(v).forEach(k => { if (!v[k] || (v[k].deletedAt || 0) < limit) { old[k] = null; delete v[k]; } });
-    if (Object.keys(old).length) db.ref('deletedLog').update(old).catch(() => {});
+    if (Object.keys(old).length) quietW(() => db.ref('deletedLog').update(old)).catch(() => {});
     delLog = v;
   }).catch(() => { delLog = {}; }).finally(() => { delLogLoading = false; safeRender(); });
 }
@@ -1505,7 +1548,7 @@ function onData(v) {
 
 // Pri prvom spustení nahrá menu z VRP2 (menu.json) a ukážkové stoly – len raz
 async function seedIfEmpty() {
-  const r = await db.ref('meta/seeded').transaction(s => s ? undefined : true);
+  const r = await quietW(() => db.ref('meta/seeded').transaction(s => s ? undefined : true));   // (2026-12-03d) bez servera visí – nerátať
   if (!r.committed) return;
   const menu = await fetch('menu.json').then(x => x.json());
   const um = {}; menu.forEach((m, i) => um[m.id] = { name: m.name, price: m.price, category: m.category, order: i });
@@ -1527,14 +1570,16 @@ async function seedIfEmpty() {
 // (2026-12-03b) 63 dní namiesto 30: 💰 Výplaty za minulý mesiac potrebujú jeho platby (% z tržby) celé, kedykoľvek v nasledujúcom
 // mesiaci (31. 1. → od 1. 12.). Živo sa aj tak sťahujú len posledné ~2 dni (staršie na požiadanie), mobily sa tým nespomalia.
 const PAID_KEEP_DAYS = 63;
-function prune() {
+// (2026-12-03d) upratovanie je automatické – jeho zápisy sa nerátajú medzi neuložené (quietW, aj ten neskorší v .then)
+function prune() { if (isManager) quietW(pruneNow); }
+function pruneNow() {
   if (!isManager) return;
   const u = {}, limit = now() - PAID_KEEP_DAYS * 864e5;
   S.orders.forEach(o => { if (o.status === 'zaplatena' && o.paidAt < limit) u[o.id] = null; });
   // (2026-11-26) staré zaplatené už v S.orders nie sú (živé sú len posledné ~2 dni) → nájde ich dopyt podľa paidAt
   if (ordMode === 'idx') ordQ().startAt(0).endAt(limit).once('value').then(s => {
     const old = {}; Object.entries(s.val() || {}).forEach(([k, o]) => { if (o && o.status === 'zaplatena' && o.paidAt < limit) old[k] = null; });
-    if (Object.keys(old).length) return db.ref('orders').update(old);
+    if (Object.keys(old).length) return quietW(() => db.ref('orders').update(old));
   }).catch(() => {});
   // (2026-11-07) 💶 lístky k zaplateným (peniaze sú v platbe): odnesené pred viac ako 12 h a všetky staršie ako 48 h
   const tkLimit = now() - 12 * 3600e3, tkMax = now() - 48 * 3600e3;
@@ -1674,6 +1719,8 @@ function tryRender() {
   // formulári Ukončiť odkladá – a platby by medzitým dostali zlý deň)
   if (serverOffset !== null && expireBizDay()) toast('🌙 Pracovný deň sa vrátil na automatický (dnešok)');
   onData({ tables: live.tables, menu: live.menu, orders: live.orders, categories: live.categories, employees: live.employees, access: live.access, queue: live.queue, attractions: live.attractions, sessions: live.sessions, queueLog: live.queueLog, board: live.board });
+  // (2026-12-03d) stôl z odkazu #stol/<id> (samostatná stránka 💰 Výplat) – až teraz sú stoly načítané
+  if (pendTable) { const id = pendTable; pendTable = null; if (role === 'casnik' && S.tables.some(t => t.id === id)) openTable(id); else toast('Ten stôl už nie je v zozname stolov'); }
   checkClock();
   if (!pruned && serverOffset !== null) { pruned = true; prune(); }
   if (serverOffset !== null) { expireOldQueue(); ordPaidCheck(); }
@@ -1695,7 +1742,7 @@ async function expireOldQueue() {
     u['queueLog/' + db.ref('queueLog').push().key] = { name: q.name || '', type: q.type || '', tableId: q.tableId || null, ...(q.seat ? { seat: q.seat } : {}), ...(q.people ? { people: q.people } : {}),
       createdAt: q.createdAt || now(), endedAt: now(), action: 'expired', qid: id, q: full };
     u['queue/' + id] = null; });
-  try { await db.ref().update(u); } catch (e) { console.warn('[rezervácie] staré sa nepodarilo zmazať', e); }
+  try { await quietW(() => db.ref().update(u)); } catch (e) { console.warn('[rezervácie] staré sa nepodarilo zmazať', e); }   // (2026-12-03d) automatické – nerátať
   queueExpiring = false;
 }
 setInterval(() => { if (listening) { expireOldQueue(); if (serverOffset !== null) ordPaidCheck(); } }, 5 * 60e3);
@@ -1729,7 +1776,8 @@ function showOfflineBar(on) {
   if (!el) {
     el = document.createElement('div'); el.id = 'offlineBar';
     el.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:90;background:#c62828;color:#fff;font-weight:800;text-align:center;padding:12px 14px;font-size:16px;box-shadow:0 -4px 16px #0008;display:none';
-    el.innerHTML = '🔴 BEZ INTERNETU – objednávky sa teraz nemusia odoslať. Skontroluj Wi-Fi.';
+    // (2026-12-03d) samostatná stránka 💰 Výplat: vlastný text (objednávky sa na nej neťukajú)
+    el.innerHTML = vyAlone ? '🔴 BEZ INTERNETU – hodiny a trinkgeľ sa teraz nemusia uložiť. Skontroluj Wi-Fi.' : '🔴 BEZ INTERNETU – objednávky sa teraz nemusia odoslať. Skontroluj Wi-Fi.';
     document.body.appendChild(el);
   }
   el.style.display = on && uiOn('offlineBar') ? 'block' : 'none';
@@ -1745,7 +1793,8 @@ function showClockBar() {
 function setServerOffset(v) {
   const first = serverOffset === null;
   serverOffset = lastOffset = v; offsetBase = Date.now() - performance.now(); showClockBar();
-  if (first && Math.abs(v) > 60e3) { uzavDate = bizTodayDate(); histDate = bizTodayDate(); queueHistDate = new Date(now()); }
+  // (2026-12-03d) ručne zvolený deň Uzávierky (‹ Deň, deň z Výplat, návrat zo samostatnej stránky cez cpUz) prvé meranie neprepíše
+  if (first && Math.abs(v) > 60e3) { if (!uzavManual) uzavDate = bizTodayDate(); histDate = bizTodayDate(); queueHistDate = new Date(now()); }
   tryRender();
 }
 function connect() {
@@ -1774,7 +1823,7 @@ function connect() {
     // (2026-10-16) "👁 zobrazenie ako zamestnanec" z úvodnej stránky (cp_viewAs): vedúci sa správa ako čašník
     let va = ''; try { va = localStorage.getItem('cp_viewAs') || ''; } catch (e) {}
     if (!isMgrAuth && va) { try { ['cp_viewAs', 'cp_myname', 'waiter'].forEach(k => localStorage.removeItem(k)); } catch (e) {} va = ''; }   // režim 👁 bez vedúceho nesmie nechať cudzie meno
-    isManager = isMgrAuth && !va;
+    isManager = isMgrAuth && !va; authKnown = true;
     const vb = document.getElementById('viewAsBack');
     if (vb) { vb.classList.toggle('hide', !(isMgrAuth && va)); vb.textContent = '👁 ' + va.split(' ')[0] + ' · ⚡ späť'; }
     // (2026-10-20) v režime 👁 je len "späť ako vedúci", tlačidlo odhlásenia ⎋ sa skryje (robilo to isté zmätočne)
@@ -1783,6 +1832,10 @@ function connect() {
     // 💰 (2026-12-03c) Výplaty a deň Uzávierky otvorený z Výplat nie sú uložená obrazovka: po odhlásení (⎋ na bare) sa vráti uložená (napr.
     // Bar – kvôli pípaniu), nie natrvalo Stoly; obrazovka s výplatami / kalkulačkou sa hneď vyčistí (prekreslí sa až po prihlásení zariadenia)
     if (!isManager && (role === 'vyplaty' || (role === 'uzavierka' && vyNav.length))) { vyNavEnd(); role = store.get('role', 'casnik'); const a = document.getElementById('app'); if (a) a.innerHTML = ''; }
+    // (2026-12-03d) deň Uzávierky zo značky cpUz platí len pre vedúceho – inému sa vráti uložená obrazovka (bez uloženia)
+    if (uzFromMark) { uzFromMark = false; if (!isManager && role === 'uzavierka') { role = store.get('role', 'casnik'); vyPendY = null; uzavManual = false; } }
+    // (2026-12-03d) samostatná stránka Výplat bez vedúceho (odhlásenie na bare, 👁, zamestnanec s odkazom) → bežné Objednávky (uložená obrazovka)
+    if (!isManager && vyAlone) { navLeave(location.pathname, true); return; }
     if (role === 'nastavenia' && !isManager) { role = 'casnik'; store.set('role', role); }
     if (role === 'uzavierka' && !isManager) { role = 'casnik'; store.set('role', role); }
     if (!user) {
@@ -1849,6 +1902,9 @@ async function login(ev) {
   $('#lpass').value = '';   // (2026-11-05) heslo nesmie ostať v políčku: po ⎋ by sa ďalší prihlásil jedným ťuknutím
 }
 function logout() {
+  // (2026-12-03d) samostatná stránka 💰 Výplat sa po odhlásení hneď nahradí bežnými Objednávkami (connect → navLeave) – nepotvrdené
+  // zápisy (hodiny, trinkgeľ…) by sa stratili; najprv nech sa uložia (bežné Objednávky po odhlásení ostanú, zápisy dobehnú samy)
+  if (vyAlone && pageBusy()) return toast(isOnline ? '⏳ Ešte sa ukladá – odhlás sa o chvíľu' : '📴 Bez internetu – najprv sa pripoj, inak by sa neuložené zmeny stratili');
   if (!confirm('Odhlásiť toto zariadenie?')) return;
   store.set('waiter', '');
   // (2026-11-05) meno platí aj pre Úvod a Smeny; kód, meno v bráne ani heslo nesmú ostať pre ďalšieho človeka
@@ -2111,6 +2167,80 @@ const STAV = { nova: 'Na bare', hotova: 'Hotová – odniesť', vydana: 'Vydaná
 // ho zoberie a appka urobí jeden krok dozadu (platba -> stôl -> zoznam stolov). Na hlavnej obrazovke funguje
 // šípka normálne (napr. späť do Smien).
 let navGuard = false, navIgnorePop = false, navPopY = null;
+// (2026-12-03d) stránka práve odchádza (location.href / replace zo samostatnej stránky Výplat) – históriu už nemeniť: history.back stráže by
+// rozbehnutý odchod zrušil (Chrome) a stránka by ostala; po návrate z bfcache sa zruší (pageshow)
+let navLeaving = false, navLeaveT = 0, navWaitT = 0;
+// (2026-12-03d) ťuky (click, aj programové), klávesy, voľby (input / change) a systémové Späť človeka – čakajúci odchod (navLeaveSafe) zruší
+// len zmena obrazovky po nich; obrazovku, ktorú prepne appka sama (po odoslaní objednávky → Stoly, po zaplatení), odchod neruší – 🏠 by inak
+// potichu nikam nešiel. Samotný dotyk prsta (pointerdown) sa NERÁTA: posun prstom (pointerdown + pointercancel, bez click) tesne pred
+// prepnutím appkou by odchod zrušil (kontrola 4. 12.); obrazovku človek mení vždy ťukom (click – aj ⏰ ciferník), klávesou, voľbou alebo Späť
+let userActs = 0;
+['keydown', 'click', 'input', 'change'].forEach(t => document.addEventListener(t, () => { userActs++; }, true));
+// Odchod na inú stránku (💰 samostatná stránka Výplat ↔ bežné Objednávky): obrazovka sa hneď vymení za „⏳ Otváram…“ – staré políčka
+// hodín / trinkgeltu by inak ešte zapisovali (a po vyNavEnd pod iný deň). Keď prehliadač odchod zruší (Späť počas načítania → popstate,
+// Stop / X → poistka po 10 s), stránka znova ožije a prekreslí sa.
+function navLeave(to, replace) {
+  navLeaving = true; clearTimeout(navWaitT); navWaitT = 0;
+  // výška ostane (min-height) – posun stránky sa nezmení, prehliadač si ho uloží k záznamu histórie (Späť sa vráti na to isté miesto)
+  const a = document.getElementById('app'); if (a) { a.style.minHeight = a.offsetHeight + 'px'; a.innerHTML = '<div class="empty">⏳ Otváram…</div>'; }
+  clearTimeout(navLeaveT); navLeaveT = setTimeout(navLeaveUndo, 10000);
+  try { if (replace) location.replace(to); else location.href = to; } catch (e) { navLeaveUndo(); }
+}
+// odchod sa nekoná (zrušený, návrat z bfcache): stránka znova žije
+function navLeaveEnd() { navLeaving = false; clearTimeout(navLeaveT); const a = document.getElementById('app'); if (a) a.style.minHeight = ''; }
+function navLeaveUndo() {
+  clearTimeout(navLeaveT);
+  if (!navLeaving) return;
+  if (document.visibilityState === 'hidden') { navLeaveT = setTimeout(navLeaveUndo, 10000); return; }   // appka v pozadí – skúsi neskôr
+  navLeaveEnd(); render();
+}
+// (2026-12-03d) rozbehnutá práca, ktorú by odchod zo stránky stratil: nepotvrdené zápisy (payUnacked – všetky, aj objednávky, platby,
+// ✕ zmazanie platby, 📍 sektor, %) a medzikroky odosielania / platby / 💶 hneď / ukončenia hry / rýchlej tržby (rovnaké príznaky ako pageshow)
+const pageBusy = () => payUnacked > 0 || flying.size > 0 || payBusy || paidNowSaving || finishingSession || qcSaving;
+// odísť až po uložení: bez internetu alebo keď sa neuloží do 3 s → blocked() (stránka ostane, zápisy sa pošlú po pripojení).
+// Kým sa čaká, ťuk na inú obrazovku (deň, ⏰ ciferník…) odchod zruší; zmena obrazovky, ktorú urobí appka sama, nie. before() tesne pred
+// odchodom (uloženie roly / značky).
+const navSig = () => [role, dateKey(uzavDate), uzavManual, vyNav.length, vyMonth, tableId || '', paidViewId || '', settingsTab, tp ? 'tp' : ''].join('|');
+function navLeaveSafe(to, blocked, before) {
+  if (navLeaving || navWaitT) return;
+  let sig = navSig(), acts = userActs, told = false; const t0 = Date.now();
+  const step = () => {
+    navWaitT = 0;
+    if (navLeaving) return;
+    // iná obrazovka: po ťuku človeka (od minulého kroku) = rozmyslel si to → zrušiť; prepla ju appka sama → čakať ďalej
+    if (navSig() !== sig) { if (userActs !== acts) return; sig = navSig(); }
+    acts = userActs;
+    if (!isOnline) return blocked();
+    if (pageBusy()) {
+      if (Date.now() - t0 > 3000) return blocked();
+      if (!told) { told = true; toast('⏳ Ukladám…'); }
+      navWaitT = setTimeout(step, 100); return;
+    }
+    if (before) before();
+    navLeave(to);
+  };
+  step();
+}
+// (2026-12-03d) 🏠 Úvod: kým sa niečo ukladá, počká (najviac 3 s, „⏳ Ukladám…“), bez internetu odmietne – ako odkazy samostatnej stránky
+// Výplat; inak obyčajný odkaz ako doteraz
+function homeLeave() {
+  if (navLeaving) return true;
+  clearTimeout(navWaitT); navWaitT = 0;   // čakajúci iný odchod (napr. „zmeniť v Nastaveniach“) nahradí 🏠 – aj keď sa už nič neukladá
+  if (!pageBusy()) return true;
+  navLeaveSafe('./', () => toast(isOnline ? '⏳ Ešte sa ukladá – skús o chvíľu' : '📴 Bez internetu – najprv sa pripoj, inak by sa neuložené zmeny stratili'));
+  return false;
+}
+// (2026-12-03d) 👁 návrat z „ako zamestnanec“ (nové načítanie): kým sa niečo ukladá, nič – úložisko by sa zmazalo skôr, než sa prehliadač opýta
+// „Obnoviť stránku?“, a pri „Zostať“ by appku prekryla brána zamestnanca (pomohlo by len ručné obnovenie)
+function viewAsBack() {
+  let busy = false; try { busy = pageBusy(); } catch (e) {}
+  if (busy) { toast(isOnline ? '⏳ Ešte sa ukladá – skús o chvíľu' : '📴 Bez internetu – najprv sa pripoj, inak by sa neuložené zmeny stratili'); return; }
+  try { localStorage.removeItem('cp_viewAs'); localStorage.removeItem('cp_myname'); localStorage.setItem('waiter', JSON.stringify('')); } catch (e) {}
+  location.reload();
+}
+// (2026-12-03d) systémové Späť (na inú stránku), zatvorenie karty, iný odkaz, kým sa niečo ukladá → prehliadač sa opýta „Opustiť stránku?“
+// (Chrome / Android; iPhone otázku nepozná). Vlastné odchody appky (navLeave) nie – tie čakajú samy, resp. sú vynútené (odhlásenie).
+window.addEventListener('beforeunload', e => { if (!navLeaving && pageBusy()) { e.preventDefault(); e.returnValue = ''; } });
 // (2026-12-03c) prehliadač (scrollRestoration 'auto') po Späť vráti posun PRVÉHO záznamu histórie (z chvíle, keď vznikla stráž), často až pri
 // rozložení snímku – náš posun sa preto nastaví v ďalšom snímku po vynútenom rozložení. Bez toho zatvorenie 💶 prehľadu platby, ⏰ ciferníka
 // alebo Späť v reťazi Výplaty ↔ Uzávierka skočilo na starý posun. Návrat do zoznamu stolov (bez čísla) ostáva prehliadaču ako doteraz.
@@ -2137,7 +2267,7 @@ function syncNavHistory() {
   // (2026-12-03) náš history.back() ešte nedobehol (je asynchrónny) → teraz nič, dorovná sa v popstate. Inak napr. Potvrdiť čas
   // a hneď ďalší čas (alebo ‹ Stoly a hneď iný stôl na zaseknutom mobile) pridal stráž skôr, než back dobehol – back ju zmazal
   // a ďalšie zatvorenie (Potvrdiť, ‹ Stoly) potom odišlo z Objednávok na úvod.
-  if (navIgnorePop) return;
+  if (navIgnorePop || navLeaving) return;
   try {
     const sub = inSubView();
     if (sub && !navGuard) { history.pushState(Object.assign({}, history.state, { cpGuard: 1 }), ''); navGuard = true; }   // 💰 značka cpVy ide so strážou
@@ -2145,6 +2275,11 @@ function syncNavHistory() {
   } catch (e) {}
 }
 window.addEventListener('popstate', () => {
+  if (!navIgnorePop) userActs++;   // (2026-12-03d) systémové Späť = krok človeka (náš vlastný history.back nie)
+  // (2026-12-03d) Späť počas odchodu na inú stránku (ešte sa načítava) = prehliadač odchod zrušil → stránka znova žije (inak by ostala
+  // „⏳ Otváram…“ a nič by sa neprekreslilo). Náš vlastný history.back (navIgnorePop) odchod nerušil.
+  let revived = false;
+  if (navLeaving && !navIgnorePop) { navLeaveEnd(); if (!navGuard) { render(); return; } revived = true; }
   if (navIgnorePop) {   // náš back dobehol – ak sa medzitým niečo otvorilo, vráti stráž
     navIgnorePop = false;
     // 💰 už nie sme vo Výplatách → značka obnovenia preč aj zo základného záznamu (počas prekreslenia bol aktuálny ešte strážny)
@@ -2157,7 +2292,8 @@ window.addEventListener('popstate', () => {
   navGuard = false;
   // (2026-11-26) otvorený výber času: Späť zavrie len ten, obrazovka pod ním ostane – bez render(), inak by zmazal rozpísanú
   // sumu vo formulári „Ukončiť“ (tpClose sám zosynchronizuje strážny záznam)
-  if (tp) { const y0 = scrollY; tpClose(); navKeepY(y0); return; }
+  // (2026-12-03d) ožila po zrušenom odchode → na obrazovke je „⏳ Otváram…“, prekresliť treba
+  if (tp) { const y0 = scrollY; tpClose(); if (revived) render(); navKeepY(y0); return; }
   const y = navBackStep();          // (2026-12-03b) 💰 Späť do Výplat / zatvorenie prehľadu platby: posun, kde bol (inak navrch)
   render(); scrollTo(0, typeof y === 'number' ? y : 0);   // render() podľa potreby pridá nový strážny záznam
   if (typeof y === 'number') navKeepY(y);
@@ -2172,6 +2308,7 @@ function listScrollRestore(root, s) {
   document.querySelectorAll(root + ' .cart-list').forEach((el, i) => { if (s.v[i]) el.scrollTop = s.v[i]; });
 }
 function render() {
+  if (navLeaving || !authKnown) return;   // (2026-12-03d) odchod na inú stránku / ešte nevieme, kto je prihlásený – nič neprekresľovať
   const a = listScrollSave('#app'), c = listScrollSave('#cart');
   renderMain();
   listScrollRestore('#app', a); listScrollRestore('#cart', c);
@@ -2179,7 +2316,46 @@ function render() {
   syncNavHistory();
   if (tp) tpPaint();   // (2026-12-03) otvorený ciferník: zelené tlačidlo podľa aktuálneho formulára (mohol zmiznúť)
 }
+// prepnutie obrazovky (záložky aj odkazy): všetko otvorené na predošlej (stôl, výber „↔ Na iný stôl“, okienka, formulár Ukončiť…) sa zavrie
+// (2026-12-03d) spoločné pre záložky a goRole – odkaz „🚶 Na odnesenie čaká“ z Baru predtým nechal otvorený výber stola (moveOrderId) a obrazovka
+// Odniesť sa potom prestala živo prekresľovať
+function switchRole(r) {
+  role = r; store.set('role', role); vyNavEnd(); tableId = null; showHist = false; showQueue = false; moveOrderId = null; tblModal = null; addToBar = false; startFormStation = null; stPick = {}; finishSessionId = null; sessTablePickId = null; render(); scrollTo(0, 0);
+  if (navIgnorePop) navPopY = 0;   // (2026-12-03c) odoberá sa stráž – prehliadač by po nej vrátil starý posun, obrazovka má byť navrchu
+}
+// (2026-12-03d) prechod na inú obrazovku z HTML (onclick). Priradenie role='…' priamo v onclick nefungovalo: v obsluhe udalosti je „role“
+// vlastnosť prvku (ARIA rola tlačidla / odkazu), nie premenná appky – „zmeniť v Nastaveniach“ a „🚶 Na odnesenie čaká“ nikam nešli, len
+// uložili rolu na ďalšie otvorenie appky.
+// Na samostatnej stránke 💰 Výplat sa iná obrazovka otvorí ako bežné Objednávky (nová stránka, Späť sa vráti sem) – až po uložení hodín.
+function goRole(r, tab) {
+  if (vyAlone && r !== 'vyplaty' && r !== 'uzavierka') return vyAloneOut(r === 'nastavenia' ? '#nastavenia' + (/^[a-z]+$/.test(tab || '') ? '/' + tab : '') : '', r === 'nastavenia' ? null : r);
+  if (tab) settingsTab = tab; switchRole(r);
+}
+// samostatná stránka Výplat → bežné Objednávky (hash = čo otvoriť: #nastavenia/…, #stol/…; inak uložená rola). Stav tejto stránky sa nemení:
+// keď sa odchod zruší, ostane, kde bola.
+// Odchod zo dňa Uzávierky (je na strážnom zázname): deň, režim, posun a reťaz Späť idú do značky cpVyD tohto záznamu – Späť z bežných
+// Objednávok (nové načítanie) vráti ten istý deň a ďalšie Späť mesiac s rozbalenými menami (štartový blok), nie hneď mesiac.
+function vyAloneOut(hash, saveRole) {
+  navLeaveSafe(location.pathname + hash, () => toast(isOnline ? '⏳ Ešte sa ukladá – skús o chvíľu' : '📴 Bez internetu – najprv sa pripoj, inak by sa neuložené zmeny stratili'),
+    () => {
+      if (saveRole) store.set('role', saveRole);
+      if (role === 'uzavierka' && vyNav.length && navGuard) try {
+        history.replaceState(Object.assign({}, history.state, { cpVyD: { d: dateKey(uzavDate), m: uzavManual, y: Math.round(scrollY),
+          nav: vyNav.map(x => ({ r: x.r, d: dateKey(x.d), m: !!x.m, y: Math.round(x.y || 0), ym: x.ym || '', open: x.open || [] })) } }), '');
+      } catch (e) {}
+    });
+}
 function renderMain() {
+  // (2026-12-03d) samostatná stránka 💰 Výplat ukazuje len Výplaty a Uzávierku dňa; iná obrazovka (odkaz z Uzávierky – Nastavenia, stôl) =
+  // bežné Objednávky na novej stránke (Späť sa vráti do Výplat). Rolu si odkaz uložil sám (store.set) – otvorí sa tá. Ešte pred strážou
+  // histórie (jej history.back by sa bil s odchodom); v pamäti späť Výplaty (návrat z bfcache bez internetu by inak odišiel znova).
+  // (Odkazy to robia samy – goRole / uzOpenTable, aj s kontrolou neuložených hodín; toto je poistka pre inú cestu.)
+  if (vyAlone && role !== 'vyplaty' && role !== 'uzavierka') {
+    const to = location.pathname + (role === 'nastavenia' && typeof settingsTab === 'string' && /^[a-z]+$/.test(settingsTab) ? '#nastavenia/' + settingsTab : '');
+    role = 'vyplaty'; vyNavEnd();
+    navLeave(to, !isManager);
+    return;
+  }
   syncNavHistory();
   if (expireBizDay()) toast('🌙 Pracovný deň sa vrátil na automatický (dnešok)');
   // Prihlasovacie "brány": kým nie je nikto prihlásený (zariadenie ešte len skúša automatický vstup),
@@ -2219,7 +2395,10 @@ function renderMain() {
   $('#tabUzavierka').classList.toggle('hide', !canUzavierka);
   const boardMissing = S.board.filter(b => b.type !== 'buy' && !b.done).length;
   if ($('#boardTopBtn')) $('#boardTopBtn').innerHTML = '📦' + (boardMissing ? `<span style="display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;margin-left:4px;border-radius:99px;background:var(--accent);color:#fff;font-size:11px;font-weight:700;vertical-align:middle">${boardMissing}</span>` : '');
-  if (role === 'vyplaty' && !isManager) { role = store.get('role', 'casnik'); vyNavEnd(); }   // 💰 len vedúci – späť na uloženú obrazovku
+  if (role === 'vyplaty' && !isManager) {   // 💰 len vedúci – späť na uloženú obrazovku (samostatná stránka → bežné Objednávky)
+    role = store.get('role', 'casnik'); vyNavEnd();
+    if (vyAlone) { navLeave(location.pathname, true); return; }
+  }
   if (role === 'uzavierka' && !canUzavierka) { role = 'casnik'; store.set('role', role); }
   if (role !== 'vyplaty' && role !== 'uzavierka') { if (vyNav.length || vyUzKeep) vyNavEnd(); vyPendY = null; }
   // platby mesiaca (💰) netreba – len Uzávierka otvorená z Výplat ich podrží, nech je Späť do Výplat hneď
@@ -4854,7 +5033,7 @@ function renderBar() {
   const hotN = open().filter(o => o.status === 'hotova' && !tkOld(o)).length;
   $('#app').innerHTML = `
     <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
-      ${hotN ? `<button class="btn ghost" style="width:auto;padding:8px 12px" onclick="role='odniest';store.set('role',role);render()">🚶 Na odnesenie čaká: <b>${hotN}</b> →</button>` : '<span></span>'}
+      ${hotN ? `<button class="btn ghost" style="width:auto;padding:8px 12px" onclick="goRole('odniest')">🚶 Na odnesenie čaká: <b>${hotN}</b> →</button>` : '<span></span>'}
       <button class="btn ghost" style="width:auto;padding:8px 12px" onclick="toggleSound()">${sound ? '🔔 Zvuk zapnutý' : '🔕 Zvuk vypnutý'}</button></div>
     ${soldList.length ? `<div class="card" style="margin:10px 0 0;padding:10px 14px"><b style="font-size:14px">🚫 Dnes vypredané:</b>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${soldList.map(m => `<button class="btn ghost" style="width:auto;padding:6px 10px;font-size:13px" onclick="setSoldOut('${m.id}',false)">${esc(m.name)} · ✓ už je</button>`).join('')}</div></div>` : ''}
@@ -5186,10 +5365,10 @@ function renderUzavierka() {
             ? `<br><small>(spoločné pre všetky zariadenia${isManager ? ' – potvrď alebo zmeň vpravo' : ''})</small>`
             : `<br><b style="color:var(--warn)">⚠ Percentá nie sú nastavené spoločne – toto zariadenie berie svoje staré číslo (${pct} %), iné zariadenie môže ukazovať iné.${isManager ? ' Nastav ich tu:' : ' Povedz vedúcemu, nech ich nastaví.'}</b>`}</span>
         ${isManager && !accessPctSet() ? `<input type="text" min="0" max="100" step="0.5" inputmode="decimal" style="width:76px" placeholder="%" value="${pct || ''}" onkeydown="if(event.key==='Enter')this.blur()" onchange="setPayPct(this.value)">` : ''}
-        ${isManager ? `<a href="#" onclick="role='nastavenia';settingsTab='zamestnanci';store.set('role',role);render();return false" style="font-size:13px">zmeniť v Nastaveniach</a>` : ''}
+        ${isManager ? `<a href="#" onclick="goRole('nastavenia','zamestnanci');return false" style="font-size:13px">zmeniť v Nastaveniach</a>` : ''}
       </div>
       ${(S.access && S.access.noPctItems && S.access.noPctItems.length) ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
-        <p class="muted" style="font-size:13px;margin:0">Bez % z tržby: <b>${S.access.noPctItems.map(esc).join(', ')}</b>${isManager ? ' <a href="#" onclick="role=\'nastavenia\';settingsTab=\'zamestnanci\';store.set(\'role\',role);render();return false" style="font-size:13px">(zmeniť v Nastaveniach)</a>' : ''}</p>
+        <p class="muted" style="font-size:13px;margin:0">Bez % z tržby: <b>${S.access.noPctItems.map(esc).join(', ')}</b>${isManager ? ' <a href="#" onclick="goRole(\'nastavenia\',\'zamestnanci\');return false" style="font-size:13px">(zmeniť v Nastaveniach)</a>' : ''}</p>
         </div>` : ''}
       <div class="row" style="margin-top:10px;gap:8px;align-items:center;padding-top:10px;border-top:1px solid var(--line)">
         <label style="flex:1;font-size:13px">🏫 <b>Škola / uzavretá spoločnosť</b> – koľko z dnešnej tržby to bolo<br><small class="muted">${schoolPct() !== null ? `z tejto sumy sa ráta ${schoolPct()} % (namiesto ${pct} %)` : (isManager ? 'najprv nastav „% zo školy“ v Nastaveniach → Zamestnanci' : '% zo školy zatiaľ nenastavil vedúci')}</small></label>
@@ -5211,7 +5390,7 @@ function renderUzavierka() {
       <div class="total"><span id="payTipLabel">${tipLabelTxt(checkedNames, tipI)}</span><span id="payTip">${eur(tipPaid)}</span></div>
       <div class="total" style="border-top:2px solid var(--ink);padding-top:8px;margin-top:6px"><b>Výplaty spolu</b><b id="payGrand">${eur(hourlyTotal + (sharers.length ? pctAmount : 0) + tipPaid)}</b></div>
       <button class="btn ghost" style="margin-top:10px" onclick="downloadPayrollCsv()">⬇️ Stiahnuť / zdieľať výplaty (CSV pre Excel)</button>
-      ${isManager ? `<button class="btn ghost" style="margin-top:8px" onclick="vyOpenFromUz()">💰 Výplaty za ${VY_MONTHS[uzavDate.getMonth()]} – kto koľko odrobil a koľko dostane</button>` : ''}
+      ${isManager ? `<button class="btn ghost" style="margin-top:8px" onclick="vyOpenFromUzBtn()">💰 Výplaty za ${VY_MONTHS[uzavDate.getMonth()]} – kto koľko odrobil a koľko dostane</button>` : ''}
     </div>
 
     ${uzDetails('cats', `🧾 Predané položky <span class="muted" style="font-weight:400">(${cats.length} ${cats.length === 1 ? 'kategória' : (cats.length >= 2 && cats.length <= 4 ? 'kategórie' : 'kategórií')})</span>`,
@@ -5227,7 +5406,9 @@ function renderUzavierka() {
       </div>`).join('')) : ''}
     ${isManager ? deletedLogBlock(dateKey(uzavDate)) : ''}
     ${paidOverlay()}`;
-  vyApplyPend('uzavierka', uk);   // (2026-12-03c) 💰 Späť na deň, ktorý sa ešte načítaval → posun až teraz
+  // (2026-12-03c) 💰 Späť na deň, ktorý sa ešte načítaval → posun až teraz. (2026-12-03d) až s dátami: prvé vykreslenie hneď po prihlásení
+  // je ešte prázdne (krátka stránka) – posun by sa minul (návrat zo samostatnej stránky Výplat ho nastavuje už pri štarte)
+  if (liveReady()) vyApplyPend('uzavierka', uk);
 }
 // Uzávierka: dlhé zoznamy zbalené (rozbalia sa ťuknutím), nech je výplatná kalkulačka hneď hore bez rolovania.
 // Stav rozbalenia si pamätá uzOpen (prežije prekreslenie pri živej zmene).
@@ -5356,7 +5537,7 @@ async function delOffHours(enc) {
     + `To meno nie je v zozname zamestnancov – po zmazaní sa jeho podiel z % a trinkgeľ rozdelí medzi ostatných, čo majú hodiny.`
     + `\nAk je to premenovaný človek, najprv mu tieto hodiny${w || tm !== '' ? ' (aj ⏰ a 💶)' : ''} zapíš pod nové meno.`)) return;
   try {
-    await db.ref('meta/payroll/' + k).update({ ['h/' + e]: null, ['tm/' + e]: null, ['w/' + e]: null });
+    await payW(db.ref('meta/payroll/' + k).update({ ['h/' + e]: null, ['tm/' + e]: null, ['w/' + e]: null }));
     toast(`Hodiny „${n}“ za ${dayShort(k)} zmazané ✓`);
   } catch (x) { toast('Nepodarilo sa zmazať'); }
   render();
@@ -5387,7 +5568,7 @@ function migrateLocalPayroll() {
   });
   Object.keys(payroll.tips || {}).forEach(day => { if ((num(payroll.tips[day]) || 0) > 0 && !tipOf(day)) u[`${day}/tip`] = String(payroll.tips[day]); });
   const done = () => store.set('payMigrated', true);
-  if (Object.keys(u).length) db.ref('meta/payroll').update(u).then(done).catch(() => {}); else done();
+  if (Object.keys(u).length) payW(db.ref('meta/payroll').update(u)).then(done).catch(() => {}); else done();
 }
 function dayPaidOrders(date) {
   // bez zamestnaneckých účtov (staff) – tie nie sú tržba
@@ -5474,9 +5655,14 @@ function uzOpenTablesHtml(date) {
         <div class="n"><b>${esc(r.name)}</b> <small class="muted">· od ${hm(r.since)}${live ? '' : ' · stôl už nie je v zozname'}</small>
           <small>${esc(Object.entries(items).map(([n, q]) => `${q}× ${n}`).join(', '))}</small></div>
         <span><b>${eur(sumOrders(r.os))}</b>${live ? ' ›' : ''}</span></div>`; }).join('')}
-    <p class="muted" style="font-size:12px;margin:4px 0 0">Ťukni na stôl – otvorí sa jeho účet (zaplatiť alebo opraviť).</p></details>`;
+    <p class="muted" style="font-size:12px;margin:4px 0 0">Ťukni na stôl – otvorí sa jeho účet (zaplatiť alebo opraviť)${vyAlone ? ' v 🍹 Objednávkach' : ''}.</p></details>`;
 }
-function uzOpenTable(id) { role = 'casnik'; store.set('role', role); showHist = false; showQueue = false; openTable(id); }
+function uzOpenTable(id) {
+  // (2026-12-03d) samostatná stránka 💰 Výplat: stôl sa otvorí v bežných Objednávkach (#stol/<id> – po načítaní stolov), nie tu. Aj otázka
+  // na 🛒 rozpísanú objednávku stola sa ukáže až tam.
+  if (vyAlone) return vyAloneOut('#stol/' + encodeURIComponent(id), null);
+  role = 'casnik'; store.set('role', role); showHist = false; showQueue = false; openTable(id);
+}
 // základ pre % = všetko nahodené v ten deň: zaplatené + ešte nezaplatené na stoloch
 function payBasis(date, paid) {
   const openOrd = dayOpenOrders(date), openTotal = sumOrders(openOrd), orders = paid.concat(openOrd);
@@ -5510,7 +5696,7 @@ function setPayrollHours(name, val) {
   sharedPay[k] = sharedPay[k] || {}; sharedPay[k].h = sharedPay[k].h || {};
   if (v) sharedPay[k].h[payEnc(name)] = v; else delete sharedPay[k].h[payEnc(name)];
   recomputePayroll();
-  db.ref(`meta/payroll/${k}/h/${payEnc(name)}`).set(v).catch(() => toast('Hodiny sa nepodarilo uložiť'));
+  payW(db.ref(`meta/payroll/${k}/h/${payEnc(name)}`).set(v)).catch(() => toast('Hodiny sa nepodarilo uložiť'));
 }
 // % z tržby nastavuje vedúci v Nastaveniach -> Zamestnanci (access.payPct, zdieľané). Kým ho nenastaví, platí
 // staré lokálne nastavenie z tohto zariadenia (payroll.pct), nech sa výpočet zo dňa na deň nezmení.
@@ -5688,12 +5874,12 @@ function setPayrollTm(i, val, clear) {
   const k = payDayKey(), raw = clear ? '' : String(val ?? '').trim(), v = raw !== '' && num(raw) >= 0 ? raw : null;
   sharedPay[k] = sharedPay[k] || {}; sharedPay[k].tm = sharedPay[k].tm || {};
   if (v !== null) sharedPay[k].tm[payEnc(e.name)] = v; else delete sharedPay[k].tm[payEnc(e.name)];
-  db.ref(`meta/payroll/${k}/tm/${payEnc(e.name)}`).set(v).catch(() => toast('Trinkgeľ sa nepodarilo uložiť'));
+  payW(db.ref(`meta/payroll/${k}/tm/${payEnc(e.name)}`).set(v)).catch(() => toast('Trinkgeľ sa nepodarilo uložiť'));
   if (clear) { payTmOpen.delete(e.name); render(); } else recomputePayroll();
 }
 function setTipMode(m) {
   const k = payDayKey(); sharedPay[k] = sharedPay[k] || {}; sharedPay[k].tipMode = m;
-  db.ref(`meta/payroll/${k}/tipMode`).set(m).catch(() => toast('Nepodarilo sa uložiť'));
+  payW(db.ref(`meta/payroll/${k}/tipMode`).set(m)).catch(() => toast('Nepodarilo sa uložiť'));
   render();
 }
 function setPayrollWin(i, clear) {
@@ -5702,7 +5888,7 @@ function setPayrollWin(i, clear) {
   const f = clear ? '' : ((fEl && fEl.value) || ''), t = clear ? '' : ((tEl && tEl.value) || ''), v = f || t ? `${f}-${t}` : null;
   sharedPay[k] = sharedPay[k] || {}; sharedPay[k].w = sharedPay[k].w || {};
   if (v) sharedPay[k].w[payEnc(e.name)] = v; else { delete sharedPay[k].w[payEnc(e.name)]; if (clear) payWinOpen.delete(e.name); }
-  db.ref(`meta/payroll/${k}/w/${payEnc(e.name)}`).set(v).catch(() => toast('Čas sa nepodarilo uložiť'));
+  payW(db.ref(`meta/payroll/${k}/w/${payEnc(e.name)}`).set(v)).catch(() => toast('Čas sa nepodarilo uložiť'));
   // hodiny ešte nie sú zapísané → doplnia sa z času (na štvrťhodiny), dajú sa prepísať
   const w = dayWinsOf(k)[e.name];
   if (f && t && w && !w.bad && !((num(dayHoursOf(k)[e.name]) || 0) > 0)) setPayrollHours(e.name, String(Math.round((w.to - w.from) / 15) / 4));
@@ -5729,7 +5915,7 @@ function setPayrollSchool(val) {
   const k = payDayKey(), v = (num(val) || 0) > 0 ? String(val) : null;
   sharedPay[k] = sharedPay[k] || {}; if (v) sharedPay[k].school = v; else delete sharedPay[k].school;
   recomputePayroll();
-  db.ref(`meta/payroll/${k}/school`).set(v).catch(() => toast('Sumu za školu sa nepodarilo uložiť'));
+  payW(db.ref(`meta/payroll/${k}/school`).set(v)).catch(() => toast('Sumu za školu sa nepodarilo uložiť'));
 }
 async function setSchoolPct(val) {
   if (!isManager) return;
@@ -5760,7 +5946,7 @@ function isHoliday(day) { const v = (sharedPay[day] || {}).holiday; return v ===
 const wageMult = day => isHoliday(day) ? 2 : 1;
 function setHoliday(on) {
   const k = payDayKey(); sharedPay[k] = sharedPay[k] || {}; sharedPay[k].holiday = !!on;
-  db.ref(`meta/payroll/${k}/holiday`).set(!!on).catch(() => toast('Nepodarilo sa uložiť'));
+  payW(db.ref(`meta/payroll/${k}/holiday`).set(!!on)).catch(() => toast('Nepodarilo sa uložiť'));
   render();
 }
 // ---------- 📅 kto má v daný deň smenu (zo Smien, len čítanie; obnovuje sa každých 5 min) ----------
@@ -5780,7 +5966,7 @@ function setPayrollTip(val) {
   const k = payDayKey(), v = (num(val) || 0) > 0 ? String(val) : null;
   sharedPay[k] = sharedPay[k] || {}; if (v) sharedPay[k].tip = v; else delete sharedPay[k].tip;
   recomputePayroll();
-  db.ref(`meta/payroll/${k}/tip`).set(v).catch(() => toast('Trinkgeľ sa nepodarilo uložiť'));
+  payW(db.ref(`meta/payroll/${k}/tip`).set(v)).catch(() => toast('Trinkgeľ sa nepodarilo uložiť'));
 }
 // Stiahne výplatný prehľad za daný deň ako CSV (otvorí sa priamo v Exceli). Bodkočiarka ako oddeľovač
 // a BOM na začiatku, nech Excel v slovenčine správne rozpozná kódovanie aj oddeľovač stĺpcov.
@@ -5853,6 +6039,12 @@ async function downloadPayrollCsv() {
 const VY_MONTHS = ['január', 'február', 'marec', 'apríl', 'máj', 'jún', 'júl', 'august', 'september', 'október', 'november', 'december'];
 const VY_DOW = ['ne', 'po', 'ut', 'st', 'št', 'pi', 'so'];
 let vyMonth = '', vyOpen = new Set();
+// (2026-12-03d) SAMOSTATNÁ STRÁNKA – želanie majiteľa: „nebude ma to dávať do objednávok, ale zvlášť otvorí novú stránku“. Výplaty sa
+// otvárajú ako objednavky.html?vyplaty (?vyplaty=YYYY-MM): bez záložiek Objednávok (trieda vy-alone na <html>), nadpis 💰 Výplaty, 🏠 Úvod.
+// Výpočet je TEN ISTÝ kód ako 📊 Uzávierka (preto nie osobitný súbor – nerozíde sa). Ťuk na deň ukáže jeho Uzávierku na tej istej stránke
+// (zásobník Späť nižšie); iná obrazovka Objednávok (odkaz z Uzávierky) = bežné Objednávky (renderMain). Mimo nej tlačidlo 💰 v Uzávierke
+// otvorí túto stránku (vyOpenFromUzBtn). Nevedúci sa presmeruje na bežné Objednávky (connect).
+let vyAlone = false;
 // Späť medzi Výplatami a Uzávierkou: zásobník krokov cez odkazy (💰 v Uzávierke, ťuk na deň vo Výplatách). Systémové Späť ide o krok dozadu
 // (inSubView / navBackStep → vyBack) aj s dňom Uzávierky a pozíciou na stránke. Záložka, iná obrazovka alebo odhlásenie reťaz ukončí (vyNavEnd)
 // a Uzávierka sa vráti na deň, ktorý mala pred prvým skokom – inak by v nej ostal deň otvorený z Výplat (a hodiny „za dnes“ by padli naň).
@@ -5888,6 +6080,12 @@ function vyApplyPend(r, k) {
 function vyMarkSet(ym) { try { const hs = history.state; if (!hs || hs.cpVy !== ym) history.replaceState(Object.assign({}, hs, { cpVy: ym }), ''); } catch (e) {} }
 function vyMarkClear() {
   try { const hs = history.state; if (hs && hs.cpVy !== undefined) { const n = Object.assign({}, hs); delete n.cpVy; history.replaceState(Object.keys(n).length ? n : null, ''); } } catch (e) {}
+}
+// (2026-12-03d) stránka ožila z bfcache BEZ nového načítania (pageshow) → značky dňa (cpUz, cpVyD) tohto záznamu preč: obrazovka už je tá zo
+// značky a ďalšie obnovenie (po zmene dňa v stránke) by inak vrátilo starý deň. (Poistka po 10 s – navLeaveUndo – ich vedome nechá: pomalý
+// odchod sa ešte môže dokončiť a Späť má vrátiť deň.)
+function vyMarksDropDay() {
+  try { const hs = history.state; if (hs && typeof hs === 'object' && ('cpUz' in hs || 'cpVyD' in hs)) { const n = Object.assign({}, hs); delete n.cpUz; delete n.cpVyD; history.replaceState(Object.keys(n).length ? n : null, ''); } } catch (e) {}
 }
 let vyData = {};   // 'YYYY-MM' → { st: 'loading' | 'ok' | 'err', v: {id: objednávka}, oldest: paidAt najstaršej zaplatenej v databáze, l: odber }
 const vyYm = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -6047,6 +6245,16 @@ function vyGoDay(k) {
   // 🌙 pracovný deň: Uzávierka bez „ručne“ ukazuje bizDay – iný deň (aj dnešok, keď je 🌙 včera) treba ručne
   uzavManual = k !== (bizDay || bizTodayISO()); uzavDate = parseISODate(k); role = 'uzavierka'; render(); scrollTo(0, 0);
 }
+// tlačidlo 💰 v Uzávierke: na samostatnej stránke krok v jej zásobníku, v bežných Objednávkach otvorí samostatnú stránku (Späť sa vráti sem)
+// (2026-12-03d) až keď sú hodiny / trinkgeľ uložené (navLeaveSafe) – bez internetu sa Výplaty otvoria v tejto stránke ako predtým (zápisy
+// tu počkajú na pripojenie), rovnako v reťazi Výplaty ↔ Uzávierka, ktorá už v tejto stránke beží. Deň, režim a posun Uzávierky idú do
+// značky cpUz tohto záznamu histórie – Späť zo samostatnej stránky (nové načítanie) ich vráti (štartový blok).
+function vyOpenFromUzBtn() {
+  if (vyAlone || vyNav.length) return vyOpenFromUz();
+  navLeaveSafe(location.pathname + '?vyplaty=' + vyYm(uzavDate),
+    () => { toast(isOnline ? '⏳ Ešte sa ukladá – Výplaty sú zatiaľ tu' : '📴 Bez internetu – Výplaty sú zatiaľ tu (neuložené sa tak nestratí)'); vyOpenFromUz(); },
+    () => { try { history.replaceState(Object.assign({}, history.state, { cpUz: { d: dateKey(uzavDate), m: uzavManual, y: Math.round(scrollY) } }), ''); } catch (e) {} });
+}
 function vyOpenFromUz() {
   vyPush();
   const ym = vyYm(uzavDate); if (ym !== vyMonth) { vyMonth = ym; vyOpen = new Set(); }
@@ -6066,6 +6274,9 @@ function renderVyplaty() {
   const cur = vyYm(bizTodayDate());
   if (!vyMonth || vyMonth > cur) vyMonth = vyDefaultMonth();
   vyMarkSet(vyMonth);   // obnovenie stránky (tento záznam histórie) sa vráti sem
+  // (2026-12-03d) samostatná stránka: mesiac aj v adrese (?vyplaty=YYYY-MM) – obnovenie / Späť z bežných Objednávok sa vráti na ten istý mesiac
+  // (odchod zo dňa Uzávierky: na ten deň – značka cpVyD, vyAloneOut)
+  if (vyAlone) { const want = '?vyplaty=' + vyMonth; if (location.search !== want) { try { history.replaceState(history.state, '', location.pathname + want); } catch (x) {} } }
   // kým nie sú hlavné dáta a hodiny (meta/payroll), nič nerátať – inak by na chvíľu ukázalo prázdny mesiac
   if (!liveReady() || !sharedPayLoaded || !ordMode) { $('#app').innerHTML = '<div class="empty">⏳ Načítavam výplaty…</div>'; return; }
   if (sharedPayErr) { $('#app').innerHTML = '<div class="empty">Hodiny a trinkgelty (z 📊 Uzávierky) sa nepodarilo načítať, výplaty sa teraz nedajú spočítať.<br><small>Zatvor a znova otvor appku; ak to nepomôže, odhlás sa a prihlás znova ako vedúci.</small></div>'; return; }
@@ -7355,15 +7566,13 @@ function confirmGateLogin() {
 }
 
 // ---------- navigácia ----------
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-  role = b.dataset.role; store.set('role', role); vyNavEnd(); tableId = null; showHist = false; showQueue = false; moveOrderId = null; tblModal = null; addToBar = false; startFormStation = null; stPick = {}; finishSessionId = null; sessTablePickId = null; render(); scrollTo(0, 0);
-  if (navIgnorePop) navPopY = 0;   // (2026-12-03c) odoberá sa stráž – prehliadač by po nej vrátil starý posun, záložka má byť navrchu
-});
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => switchRole(b.dataset.role));   // (2026-12-03d) spoločné so goRole
 $('#backBtn').onclick = () => { tableId = null; showBoard = false; moveOrderId = null; tblModal = null; addToBar = false; render(); };
 setInterval(() => { if (role !== 'nastavenia' && role !== 'vyplaty') safeRender(); }, 30000); // obnoví "pred X min" (💰 Výplaty sa prekreslia pri zmene dát)
 
 // ---------- upozornenie na blížiacu sa rezerváciu ----------
 function checkReservationReminders() {
+  if (vyAlone) return;   // (2026-12-03d) samostatná stránka 💰 Výplat – bez pípania a hlášok o rezerváciách
   if (!S.queue || !S.queue.length) return;
   const t = now();
   S.queue.forEach(q => {
@@ -7391,17 +7600,62 @@ if (location.hash === '#rezervacie') { role = 'casnik'; showQueue = true; try { 
 // (2026-11-15) ⚙ Nastavenia na úvode: „#nastavenia/zamestnanci“ → rovno tá záložka (neznáma záložka = Stoly)
 { const m = /^#nastavenia(?:\/([a-z]+))?$/.exec(location.hash);
   if (m) { role = 'nastavenia'; store.set('role', role); if (m[1]) settingsTab = m[1]; try { history.replaceState(null, '', location.pathname); } catch (e) {} } }
+// (2026-12-03d) „objednavky.html#stol/<id>“ (ťuk na stôl v Uzávierke na samostatnej stránke 💰 Výplat) → Stoly a ten stôl sa otvorí, keď sa
+// načítajú stoly (tryRender – skôr by ho prvé vykreslenie zahodilo ako neexistujúci)
+let pendTable = null;
+{ const m = /^#stol\/([^\/?#]+)$/.exec(location.hash);
+  if (m) { role = 'casnik'; store.set('role', role); try { pendTable = decodeURIComponent(m[1]); } catch (e) {} try { history.replaceState(null, '', location.pathname); } catch (e) {} } }
 // (2026-12-03b) 💰 Výplaty na úvode: „objednavky.html#vyplaty“ (aj „#vyplaty/2026-11“ = konkrétny mesiac) – len vedúci (iného vráti
 // connect na Stoly). Rola sa NEukladá: ďalšie otvorenie Objednávok ide tam, kde bol predtým.
 // OBNOVENIE stránky (potiahnutie, návrat z 🎯 Rezervácií cez pageshow → reload, Android obnoví zahodenú kartu, Späť z úvodu) vráti Výplaty, ak
 // tento záznam histórie má značku cpVy (vyMarkSet). Nové otvorenie Objednávok (🍹 na úvode, #rezervacie, #nastavenia…) je nový záznam bez nej.
-{ const m = /^#vyplaty(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/.exec(startHash);
-  if (m) { role = 'vyplaty'; vyMonth = m[1] || ''; try { history.replaceState(null, '', location.pathname); } catch (e) {} }
+// (2026-12-03d) 💰 samostatná stránka: ?vyplaty (aj ?vyplaty=YYYY-MM); starý odkaz #vyplaty a značka cpVy z 2026-12-03c → tiež samostatná
+// stránka (adresa sa prepíše na ?vyplaty…, obnovenie ju zachová)
+{ const okM = v => (/^\d{4}-(?:0[1-9]|1[0-2])$/.test(v || '') ? v : '');
+  const q = /(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.exec(location.search), m = /^#vyplaty(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/.exec(startHash);
+  const toAlone = (ym, st) => { vyAlone = true; role = 'vyplaty'; vyMonth = okM(ym); try { history.replaceState(st, '', location.pathname + '?vyplaty' + (vyMonth ? '=' + vyMonth : '')); } catch (e) {} };
+  if (q) {
+    vyAlone = true; role = 'vyplaty'; let v = ''; try { v = decodeURIComponent(q[1] || ''); } catch (e) {} vyMonth = okM(v);
+    // (2026-12-03d) Späť z bežných Objednávok na strážny záznam dňa Uzávierky (značka cpVyD z vyAloneOut): ten istý deň, režim, miesto aj
+    // reťaz Späť (vyNav). Len pri návrate / obnovení; značka sa hneď zmaže (ďalšie obnovenie = mesiac ako doteraz).
+    let hs = null; try { hs = history.state; } catch (e) {}
+    const z = hs && typeof hs === 'object' ? hs.cpVyD : null;
+    if (z) {
+      let nt = ''; try { nt = ((performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {}).type || ''; } catch (e) {}
+      const okD = s => typeof s === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(s);
+      if ((nt === 'reload' || nt === 'back_forward' || !!document.wasDiscarded) && hs.cpGuard && okD(z.d) && Array.isArray(z.nav)) {
+        const nav = z.nav.filter(x => x && (x.r === 'vyplaty' || x.r === 'uzavierka') && okD(x.d))
+          .map(x => ({ r: x.r, d: parseISODate(x.d), m: !!x.m, y: Math.max(0, Math.round(+x.y || 0)), ym: okM(x.ym), open: Array.isArray(x.open) ? x.open.filter(n => typeof n === 'string') : [] }));
+        while (nav.length > 12) nav.splice(1, 1);   // ako vyPush
+        if (nav.length) {
+          vyNav = nav; vyUzKeep = null; role = 'uzavierka'; uzavDate = parseISODate(z.d); uzavManual = !!z.m && z.d !== (bizDay || bizTodayISO());
+          if (!uzavManual) uzavDate = bizDay ? parseISODate(bizDay) : bizTodayDate();
+          vyPendY = { r: 'uzavierka', k: dateKey(uzavDate), y: Math.max(0, Math.round(+z.y || 0)) };
+        }
+      }
+      try { const n = Object.assign({}, hs); delete n.cpVyD; history.replaceState(Object.keys(n).length ? n : null, ''); } catch (e) {}
+    }
+  }
+  else if (m) toAlone(m[1] || '', null);
   else {
     let nt = ''; try { nt = ((performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {}).type || ''; } catch (e) {}
     const again = !startHash && (nt === 'reload' || nt === 'back_forward' || !!document.wasDiscarded);
     let hs = null; try { hs = history.state; } catch (e) {}
-    if (again && hs && typeof hs.cpVy === 'string') { role = 'vyplaty'; vyMonth = /^\d{4}-(?:0[1-9]|1[0-2])$/.test(hs.cpVy) ? hs.cpVy : ''; }
+    if (again && hs && typeof hs.cpVy === 'string') toAlone(hs.cpVy, hs);
+    // (2026-12-03d) Späť zo samostatnej stránky Výplat (otvorenej 💰 z Uzávierky): Uzávierka na tom istom dni, v rovnakom režime a na rovnakom
+    // mieste (značka cpUz z vyOpenFromUzBtn). Rola sa neukladá – platí len pre tento návrat; značka sa hneď zmaže (ďalšie obnovenie = ako predtým).
+    else if (again && hs && hs.cpUz && typeof hs.cpUz.d === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(hs.cpUz.d)) {
+      const k = hs.cpUz.d;
+      role = 'uzavierka'; uzFromMark = true; uzavDate = parseISODate(k); uzavManual = !!hs.cpUz.m && k !== (bizDay || bizTodayISO());
+      if (!uzavManual) uzavDate = bizDay ? parseISODate(bizDay) : bizTodayDate();
+      vyPendY = { r: 'uzavierka', k: dateKey(uzavDate), y: Math.max(0, Math.round(+hs.cpUz.y || 0)) };
+      try { const n = Object.assign({}, hs); delete n.cpUz; history.replaceState(Object.keys(n).length ? n : null, ''); } catch (e) {}
+    }
+  }
+  if (vyAlone) {
+    document.documentElement.classList.add('vy-alone'); document.title = '💰 Výplaty';
+    const t = document.getElementById('title'); if (t) t.textContent = '💰 Výplaty';   // aj nadpis hneď (kým sa nevykreslí – prihlásenie)
+    const vf = document.getElementById('verFoot'); if (vf) vf.textContent = vf.textContent.replace('🍹 Appka OBJEDNÁVKY', '💰 Výplaty');
   }
   try { sessionStorage.removeItem('cp_vy'); } catch (e) {}   // pozostatok skoršieho spôsobu (celá karta) – upratať
 }
