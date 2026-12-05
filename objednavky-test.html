@@ -262,7 +262,7 @@ try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vy
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-04c</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-05</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -1437,6 +1437,13 @@ async function callInner(m, [col, id, action], body) {
       // Vypnuté napr. pri biliarde s fyzickým počítadlom - prepojenie na cenník (kvôli kategórii/tržbe)
       // môže ostať, len sa cena nebude predvypĺňať. Chýbajúce pole = zapnuté (predvolený stav).
       if (body.suggestPrice !== undefined) u.suggestPrice = body.suggestPrice ? null : false;
+      // (2026-12-05) 🎮 extra ovládač (PS5…): € za hodinu za každý ovládač navyše, počíta sa od jeho pridania (viď padsCost).
+      // Prázdne / 0 = pri atrakcii nie je tlačidlo „🎮 + Ovládač“.
+      if (body.padRate !== undefined) {
+        const raw = String(body.padRate ?? '').trim(), p = num(raw);
+        if (raw && !(p >= 0 && p < 1000)) fail('Extra ovládač: zadaj sumu za hodinu, napr. 2 alebo 1,50 (prázdne = bez ovládača)');
+        u.padRate = p > 0 ? p : null;
+      }
       return db.ref('attractions/' + id).update(u); }
     if (m === 'DELETE') { if (!isManager) fail('Atrakcie smie mazať len vedúci');
       if (S.sessions.some(s => s.stationId === id)) fail('Stanica sa práve používa');
@@ -1465,9 +1472,55 @@ async function callInner(m, [col, id, action], body) {
       if (body.tableId) { const t = S.tables.find(x => x.id === body.tableId); if (t) { rec.tableId = t.id; rec.tableName = t.name; } }
       return db.ref('sessions').push(rec);
     }
+    // (2026-12-05) 🎮 extra ovládač: POST /api/sessions/<id>/pad = pridať (počíta sa od teraz), PUT … { key } = vrátili
+    // (do PAD_UNDO od pridania = ťuknuté omylom → zmizne úplne). Transakcia na celé sedenie: keď hru medzitým ukončilo /
+    // zrušilo iné zariadenie, nič sa nezapíše (žiadne „duchovné“ sedenie len s ovládačom bez stanice).
+    if (action === 'pad' && (m === 'POST' || m === 'PUT')) {
+      const t = now(), key = m === 'POST' ? db.ref('sessions').push().key : str(body.key, 40);
+      // (kontrola) najprv či hra ešte beží – inak by pri hre ukončenej z iného zariadenia prišla zavádzajúca hláška o sadzbe
+      if (!S.sessions.some(x => x.id === id)) fail('Hru medzitým ukončilo alebo zrušilo iné zariadenie');
+      if (m === 'POST' && !padRateOf(S.sessions.find(x => x.id === id))) fail('Pri tejto atrakcii nie je nastavený extra ovládač (Nastavenia → Atrakcie)');
+      if (!key) fail('Chýba ovládač');
+      // Zápis je idempotentný (ten istý kľúč a čas t z ťuknutia), preto sa prerušená transakcia dá raz bezpečne zopakovať:
+      // 'disconnect' = spojenie vypadlo, kým server odpovedal (zápis mohol prejsť), 'set' = toto zariadenie medzitým zapísalo do tej
+      // istej hry (napr. 🧾 Na stôl, presun účtu, ukončenie). Takúto chybu Firebase hlási bez e.code → call() by nedal hlášku.
+      // Odobratý ovládač (omyl do PAD_UNDO) ostane ako „hrob“ { at, end: at, undo: true } (padsOf ho nevidí) – opakovanie pridania
+      // ho potom neoživí, ani keď ho odobralo iné zariadenie, ani keď „↩ Vrátili“ prišlo skôr, než sa pridanie uložilo (padPend).
+      let res = '', prev = '', r;
+      const tx = () => db.ref('sessions/' + id).transaction(cur => {
+        if (!cur || !cur.stationId) { res = 'gone'; return; }
+        const pads = { ...(cur.pads || {}) }, p = pads[key];
+        if (m === 'POST') {
+          if (p) { if (p.undo) { res = 'undone'; return; } res = 'add'; return cur; }   // (opakovanie) prvý pokus server prijal
+          const all = Object.values(pads);
+          if (all.filter(x => x && !x.end).length >= PAD_MAX) { res = 'max'; return; }   // strop = naraz (vrátené sa nerátajú)
+          if (all.length >= PAD_REC) { res = 'full'; return; }
+          pads[key] = { at: t }; res = 'add';
+        } else if (!p && padPend.has(key)) {   // pridanie z tohto zariadenia sa ešte ukladá (prvý pokus zlyhal) → zapísať jeho koniec
+          const at = padPend.get(key);
+          if (t - at < PAD_UNDO) { pads[key] = { at, end: at, undo: true }; res = 'undo'; } else { pads[key] = { at, end: t }; res = 'end'; }
+        } else {
+          if (p && p.undo && prev === 'undo') { res = 'undo'; return cur; }   // (opakovanie) prvý pokus server prijal
+          if (p && !p.undo && p.end === t) { res = 'end'; return cur; }
+          if (!p || p.end) { res = 'back'; return; }
+          if (t - p.at < PAD_UNDO) { pads[key] = { at: p.at, end: p.at, undo: true }; res = 'undo'; } else { pads[key] = { ...p, end: t }; res = 'end'; }
+        }
+        return { ...cur, pads };
+      });
+      if (m === 'POST') padPend.set(key, t);
+      try {
+        try { r = await tx(); }
+        catch (e) { if (!e || e.code || !/^(disconnect|set)$/.test(e.message)) throw e; prev = res; r = await tx(); }
+      } finally { if (m === 'POST') padPend.delete(key); }
+      if (!r || !r.committed) fail(res === 'max' ? `Najviac ${PAD_MAX} extra ovládačov naraz pri jednej hre` : res === 'full' ? 'Pri tejto hre je už priveľa záznamov ovládačov – ukonči ju (🔁 Potvrdiť a spustiť znova) a ovládač pridaj k novej'
+        : res === 'undone' ? '🎮 Ovládač medzitým odobrali – nepočíta sa (ak ho naozaj majú, ťukni „🎮 + Ovládač“ znova)'
+        : res === 'back' ? 'Ovládač už medzitým vrátil niekto iný' : 'Hru medzitým ukončilo alebo zrušilo iné zariadenie');
+      return res;
+    }
     if (m === 'DELETE' && action === 'finish') {
       const s = S.sessions.find(x => x.id === id); if (!s) fail('Sedenie neexistuje');
       const price = num(body.price); if (!(price >= 0)) fail('Zadaj sumu');
+      const padPrice = num(body.padPrice); if (!(padPrice >= 0)) fail('Zadaj sumu za extra ovládač');
       // Ak je zadaný stôl, suma sa nezaplatí hneď, ale pripíše sa na otvorený účet stola (zaplatí sa neskôr spolu so zvyškom)
       let tbl = null;
       if (body.tableId) { tbl = S.tables.find(x => x.id === body.tableId); if (!tbl) fail('Stôl neexistuje'); }
@@ -1482,7 +1535,9 @@ async function callInner(m, [col, id, action], body) {
       const rec = {
         no: r.snapshot.val(), tableId: tbl ? tbl.id : null, tableName: tbl ? tbl.name : '🎮 ' + s.name, waiter: str(body.waiter, 30),
         note: body.durationText ? 'Trvanie: ' + str(body.durationText, 40) : '',
-        items: [{ ...(mi ? { menuId: mi.id } : {}), name: '🎮 ' + s.name, price, qty: 1, note: '', cat: (mi && mi.category) || s.type || 'Atrakcie' }],
+        items: [{ ...(mi ? { menuId: mi.id } : {}), name: '🎮 ' + s.name, price, qty: 1, note: '', cat: (mi && mi.category) || s.type || 'Atrakcie' },
+          // (2026-12-05) 🎮 extra ovládače = samostatná položka (suma z políčka pri Ukončiť; 0 = nepripísať), kategória ako hra
+          ...(padPrice > 0 ? [{ name: PAD_ITEM, price: padPrice, qty: 1, note: str(padsNote(s, now()), 80), cat: (mi && mi.category) || s.type || 'Atrakcie' }] : [])],
         status: tbl ? 'vydana' : 'zaplatena', createdAt: s.startedAt
       };
       if (!tbl) { rec.paidAt = now(); if (toBizDay(s.startedAt)) rec.businessDay = bizDay; }   // hra začatá v pracovný deň alebo skôr
@@ -1989,20 +2044,37 @@ function safeRender() {
   // na predvyplnenú/prázdnu hodnotu tesne predtým, než čašník klikne "Potvrdiť" - a suma sa buď stratí,
   // alebo sa potichu odošle nula namiesto zadanej sumy (presne bug nahlásený pri biliarde).
   if (finishFormOpen()) { pending = true; return; }
-  // ani kým je otvorený výber stola pri "Prepísať na iný stôl" (inak by sa rozbalený výber pri živej zmene zavrel)
-  if (moveOrderId) { pending = true; return; }
   // okienko "presunúť účet" má výber stola - neprekresľovať, kým je otvorené (inak by sa výber zavrel)
   if (tblModal === 'move') { pending = true; return; }
+  // ani kým je otvorený výber stola pri "Prepísať na iný stôl" (inak by sa rozbalený výber pri živej zmene zavrel) –
+  // (2026-12-05) len keď je naozaj na obrazovke (moveOrderOpen); zabudnutý skrytý výber živé zmeny už nezastaví. Kontrola je posledná
+  // pred render(): keď sa výber zabudne, hneď sa prekreslí (moveOrderDropY patrí práve tomuto prekresleniu)
+  if (moveOrderOpen()) { pending = true; return; }
   render();
 }
 document.addEventListener('focusout', () => setTimeout(() => {
-  if (pending && document.activeElement?.tagName !== 'INPUT' && !attrDragId && !tableDragId && !menuDrag && !finishFormOpen() && !moveOrderId && tblModal !== 'move') { pending = false; render(); }
+  if (pending && document.activeElement?.tagName !== 'INPUT' && !attrDragId && !tableDragId && !menuDrag && !finishFormOpen() && tblModal !== 'move' && !moveOrderOpen()) { pending = false; render(); }
 }, 50));
 // (2026-11-26) formulár „Ukončiť“ (suma za hru) je naozaj na obrazovke a hra ešte beží? Inak (iná záložka, zatvorené okienko stola,
 // hru ukončilo / zrušilo iné zariadenie) ho zabudnúť – predtým ďalej blokoval živé prekresľovanie celej appky (aj Baru)
 function finishFormOpen() {
   if (finishSessionId && S.sessions.some(s => s.id === finishSessionId) && $('#finPrice-' + slug(finishSessionId))) return true;
   finishSessionId = null; return false;
+}
+// (2026-12-05) výber stola „↔ Na iný stôl“ (moveOrderBlock, data-move-pick) je naozaj na obrazovke? Inak (💶 Platba, „skryť ▲“ účtu,
+// zbalené „✓ Už odnesené“, po odoslaní späť na Stoly …) ho zabudnúť – predtým potichu ostal a zastavil živé prekresľovanie celej appky
+// (napr. tlačidlo platby ukazovalo starú sumu, kým niekto neťukol inam). Volá sa medzi prekresleniami (obrazovka je aktuálna).
+// moveOrderDropY = posun stránky v chvíli zabudnutia: keď tým v nasledujúcom prekreslení odpadne strážny záznam histórie, stránka ostane,
+// kde je (syncNavHistory → navPopY) – prehliadač by inak vrátil posun z chvíle, keď stráž vznikla, a zoznam stolov by pri živej zmene
+// v náhodnej chvíli skočil pod prstom. Platí len pre to jedno prekreslenie (render ho zmaže).
+let moveOrderDropY = null;
+function moveOrderShown() {
+  return [...document.querySelectorAll('[data-move-pick]')].some(el => el.dataset.movePick === moveOrderId && el.getClientRects().length && !el.closest('details:not([open])'));
+}
+function moveOrderOpen() {
+  if (!moveOrderId) return false;
+  if (navLeaving || moveOrderShown()) return true;   // počas odchodu je na obrazovke „⏳ Otváram…“ – výber ostáva (skrytý zabudol navLeave)
+  moveOrderId = null; moveOrderDropY = scrollY; return false;
 }
 
 // ---------- zvuk ----------
@@ -2241,6 +2313,9 @@ let userActs = 0;
 // hodín / trinkgeltu by inak ešte zapisovali (a po vyNavEnd pod iný deň). Keď prehliadač odchod zruší (Späť počas načítania → popstate,
 // Stop / X → poistka po 10 s), stránka znova ožije a prekreslí sa.
 function navLeave(to, replace) {
+  // (2026-12-05) skrytý výber „↔ Na iný stôl“ zabudnúť ešte nad aktuálnou obrazovkou – potom je v #app len „⏳ Otváram…“ a výber, ktorý bol
+  // na obrazovke, ostane: Späť počas načítania (zrušený odchod) zavrie len ten výber, nie celý stôl
+  moveOrderOpen();
   navLeaving = true; clearTimeout(navWaitT); navWaitT = 0;
   // výška ostane (min-height) – posun stránky sa nezmení, prehliadač si ho uloží k záznamu histórie (Späť sa vráti na to isté miesto)
   const a = document.getElementById('app'); if (a) { a.style.minHeight = a.offsetHeight + 'px'; a.innerHTML = '<div class="empty">⏳ Otváram…</div>'; }
@@ -2311,9 +2386,12 @@ function navKeepY(y) { requestAnimationFrame(() => { void document.documentEleme
 // a v reťazi Výplaty ↔ Uzávierka ostal visieť nad iným dňom)
 const inSubView = () => !!(tp || itemOptionsFor || paidViewId || showBoard || moveOrderId || tblModal || (role === 'casnik' && (tableId || showHist || showQueue || showQuickCash)) || (role === 'atrakcie' && showQueueHist)
   || ((role === 'vyplaty' || role === 'uzavierka') && vyNav.length));   // 💰 (2026-12-03b) Výplaty ↔ Uzávierka (zásobník krokov)
-function navBackStep() {
+function navBackStep(stale) {   // stale = Späť zrušilo odchod, na obrazovke je ešte „⏳ Otváram…“ (popstate → revived)
   if (paidViewId) { paidViewId = null; return scrollY; }   // veľký prehľad platby je navrchu – stránka pod ním ostane, kde bola
-  else if (tblModal) tblModal = null;   // najprv zavrieť okienko na stole
+  // (2026-12-05) rozbalený výber „↔ Na iný stôl“, ktorý už nie je na obrazovke (💶 Platba, „skryť ▲“ účtu …), nezje Späť naprázdno –
+  // zabudne sa a Späť urobí krok, ktorý človek vidí (z Platby na objednávanie, zo stola na zoznam stolov)
+  if (moveOrderId && !stale && !moveOrderShown()) moveOrderId = null;   // po zrušenom odchode nie – skrytý výber zabudol už navLeave
+  if (tblModal) tblModal = null;   // najprv zavrieť okienko na stole
   else if (moveOrderId) moveOrderId = null;
   else if (showBoard) showBoard = false;
   else if (role === 'casnik' && tableId && view === 'bill') view = 'order';
@@ -2332,7 +2410,8 @@ function syncNavHistory() {
   try {
     const sub = inSubView();
     if (sub && !navGuard) { history.pushState(Object.assign({}, history.state, { cpGuard: 1 }), ''); navGuard = true; }   // 💰 značka cpVy ide so strážou
-    else if (!sub && navGuard) { navGuard = false; navIgnorePop = true; history.back(); }   // odobrať strážny záznam
+    else if (!sub && navGuard) { navGuard = false; navIgnorePop = true; if (moveOrderDropY !== null) navPopY = moveOrderDropY; history.back(); }   // odobrať strážny záznam
+    // (2026-12-05) stráž odpadla, lebo moveOrderOpen pri živej zmene zabudol skrytý výber „↔ Na iný stôl“ → stránka ostane, kde je (moveOrderDropY)
   } catch (e) {}
 }
 window.addEventListener('popstate', () => {
@@ -2362,7 +2441,7 @@ window.addEventListener('popstate', () => {
     const y0 = scrollY; if (itemOptionsFor) closeItemOptions(); else closeQuickModal();
     if (revived) render(); syncNavHistory(); navKeepY(y0); return;
   }
-  const y = navBackStep();          // (2026-12-03b) 💰 Späť do Výplat / zatvorenie prehľadu platby: posun, kde bol (inak navrch)
+  const y = navBackStep(revived);          // (2026-12-03b) 💰 Späť do Výplat / zatvorenie prehľadu platby: posun, kde bol (inak navrch)
   render(); scrollTo(0, typeof y === 'number' ? y : 0);   // render() podľa potreby pridá nový strážny záznam
   if (typeof y === 'number') navKeepY(y);
 });
@@ -2382,6 +2461,7 @@ function render() {
   listScrollRestore('#app', a); listScrollRestore('#cart', c);
   // (2026-12-03c) ešte raz po prekreslení: počas neho sa môže zrušiť podobrazovka (prehľad zmazanej platby, zmazaný stôl) – stráž nesmie visieť
   syncNavHistory();
+  moveOrderDropY = null;   // (2026-12-05) posun pri zabudnutom výbere (moveOrderOpen) patrí len tomuto prekresleniu
   if (tp) tpPaint();   // (2026-12-03) otvorený ciferník: zelené tlačidlo podľa aktuálneho formulára (mohol zmiznúť)
 }
 // prepnutie obrazovky (záložky aj odkazy): všetko otvorené na predošlej (stôl, výber „↔ Na iný stôl“, okienka, formulár Ukončiť…) sa zavrie
@@ -2688,7 +2768,8 @@ function tableGamesTag(tId) {
   return ss.map(s => {
     const st = S.attractions.find(a => a.id === s.stationId);
     const when = s.startedAt > now() ? `od ${new Date(s.startedAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' })}` : fmtDur(now() - s.startedAt);
-    return `<span class="pill" style="background:var(--okbg);color:var(--ok);white-space:normal;text-align:left">🎮 ${esc(st ? st.name : 'Hra')} · ${when}</span>`;
+    const np = padsOf(s).filter(p => !p.end).length;   // (2026-12-05) koľko extra ovládačov práve majú
+    return `<span class="pill" style="background:var(--okbg);color:var(--ok);white-space:normal;text-align:left">🎮 ${esc(st ? st.name : 'Hra')} · ${when}${np ? ` · +${np} ${padsWord(np)}` : ''}</span>`;
   }).join('');
 }
 // (2026-10-16) rezervácia stola na dlaždici: "📌 19:00 · Novák (4)" – dnešné (do 6:00 rána); hodinu pred časom
@@ -3193,6 +3274,104 @@ function attrSuggestedPrice(mi, startedAt) {
   if (halfHours <= 0) return null;
   return Math.round(mi.price * halfHours * 0.5 * 100) / 100;
 }
+// ---------- (2026-12-05) 🎮 extra ovládač (PS5…) ----------
+// Majiteľ: „keď idú hrať PS5, nech tam vieme pridať extra ovládač a od vtedy nech to začne počítať + sumu zaň“.
+// sessions/<id>/pads/<kľúč> = { at: kedy ho dali, end?: kedy ho vrátili }. Sadzba €/hod je pri atrakcii (Nastavenia → Atrakcie →
+// 🎮 Extra ovládač = attractions/<id>/padRate). Každý ovládač sa počíta zvlášť od pridania do konca hry (alebo kým ho nevrátia),
+// zaokrúhlené na pol hodiny ako hra (attrSuggestedPrice). Pri Ukončiť má vlastné políčko so sumou → položka „🎮 Extra ovládač“.
+// PAD_MAX = koľko naraz (vrátené sa nerátajú), PAD_REC = strop všetkých záznamov pri jednej hre (ochrana dát)
+const PAD_MAX = 8, PAD_REC = 40, PAD_UNDO = 2 * 60e3, PAD_ITEM = '🎮 Extra ovládač';
+const padPend = new Map();   // kľúč ovládača → čas ťuknutia, kým sa jeho pridanie z tohto zariadenia ukladá (aj s opakovaním)
+const padRateOf = s => { const st = s && S.attractions.find(a => a.id === s.stationId), r = st ? Number(st.padRate) : 0; return r > 0 && r < 1000 ? r : 0; };
+// (kľúč len z push() – ide do onclick v úvodzovkách, iný by tlačidlo rozbil; „hrob“ odobratého omylom { undo: true } sa neráta)
+const padsOf = s => Object.entries((s && s.pads) || {}).filter(([k, p]) => /^[-\w]{1,40}$/.test(k) && p && Number(p.at) > 0 && !p.undo)
+  .map(([k, p]) => ({ k, at: Number(p.at), end: Number(p.end) > 0 ? Number(p.end) : null })).sort((a, b) => a.at - b.at || (a.k < b.k ? -1 : 1));
+const padMs = (p, t) => Math.max(0, (p.end || t) - p.at);
+const padsWord = n => n === 1 ? 'ovládač' : n >= 2 && n <= 4 ? 'ovládače' : 'ovládačov';
+function padsCost(s, t) {
+  const rate = padRateOf(s), list = padsOf(s).map(p => { const ms = padMs(p, t); return { ...p, ms, price: Math.round(rate * Math.round(ms / 1800e3) * 0.5 * 100) / 100 }; });
+  return { rate, list, total: Math.round(list.reduce((a, p) => a + p.price, 0) * 100) / 100 };
+}
+// podpis zoznamu (kľúče + vrátenia) – Potvrdiť porovná, či ho medzitým nezmenilo iné zariadenie
+const padsSig = s => padsOf(s).map(p => p.k + ':' + (p.end || '')).join(',');
+const padsNote = (s, t) => { const l = padsOf(s); if (!l.length) return ''; const d = l.map(p => fmtDur(padMs(p, t)));
+  return `${s.name} · ${l.length > 1 ? l.length + '× (' + d.join(', ') + ')' : d[0]}`; };
+// riadky ovládačov pri bežiacej hre (dlaždica v Atrakciách aj účet stola) + tlačidlo „🎮 + Ovládač“. Riadky sú POD tlačidlami hry:
+// nový ovládač pribudne na koniec, takže „Ukončiť“ / „🧾 Na stôl“ / „🎮 + Ovládač“ sa pod prstom neposunú (druhý ťuk dvojťuku)
+function padsLines(s) {
+  const t = now();
+  return padsOf(s).map(p => `<div class="row" style="gap:6px;align-items:center;justify-content:space-between;width:100%">
+    <small style="${p.end ? 'color:var(--muted)' : 'font-weight:700;color:var(--ink)'}">🎮 Extra ovládač ${p.end ? `${hhmmOf(p.at)}–${hhmmOf(p.end)} · ${fmtDur(padMs(p, t))} · vrátený` : `od ${hhmmOf(p.at)} · ${fmtDur(padMs(p, t))}`}</small>
+    ${p.end ? '' : `<button class="btn ghost" style="width:auto;padding:4px 8px;font-size:12px" onclick="event.stopPropagation();padBack('${s.id}','${p.k}')">↩ Vrátili</button>`}</div>`).join('');
+}
+const padAddBtn = s => padRateOf(s) && padsOf(s).filter(p => !p.end).length < PAD_MAX && Object.keys(s.pads || {}).length < PAD_REC ? `<button class="btn ghost" style="width:auto;padding:6px 10px;font-size:13px" onclick="event.stopPropagation();padAdd('${s.id}')">🎮 + Ovládač</button>` : '';
+// Zámok proti dvojťuku – pre každú hru zvlášť (iné hry neblokuje). Zmena sa ukáže na dlaždici hneď pri ťuknutí (Firebase ju
+// uplatní v zariadení ešte pred potvrdením servera) a riadky ovládačov sa posunú – druhý ťuk dvojťuku by pridal 2. ovládač alebo
+// trafil „↩ Vrátili“ susedného. Preto PAD_GAP od ťuknutia ďalší ťuk pri tej istej hre neprijme, vždy s hláškou (nikdy potichu).
+// Dlhšie nečaká ani pri pomalom spojení / výpadku: poradie zmien drží Firebase (ďalšia transakcia beží nad čakajúcou predošlou).
+const PAD_GAP = 1200, padLock = new Map();   // id hry → do kedy neprijať ďalší ťuk
+function padGate(id) {
+  const t = Date.now();
+  if ((padLock.get(id) || 0) > t) { toast('🎮 Pri tejto hre sa ovládač práve zmenil – ak to bol zámer, ťukni znova o sekundu', 3000); return false; }
+  padLock.set(id, t + PAD_GAP); return true;
+}
+// Prekresliť a zachovať, čo je rozpísané v otvorenom formulári Ukončiť (suma za hru, suma za ovládače aj podpis ovládačov, z ktorých
+// vznikla, a stôl – ten len keď ho obsluha sama zmenila, inak aktuálny stôl hry) – ťuk na ovládač pri inej hre ho inak prepísal
+let finKeep = null;   // { id, price, table (null = nemenený), pads?, sig? } – platí len počas jedného render()
+// Stôl obrazovky medzitým zanikol – vedúci presunul účet dočasného stola (hry aj objednávky išli s ním) – a tu je rozpísané
+// Ukončiť jeho hry → appka ide za hrou na jej nový stôl (inak by skočila na zoznam stolov a rozpísané sumy by sa stratili)
+const finFollowTo = s => s && role === 'casnik' && tableId && tableId !== PN_ID && !S.tables.some(t => t.id === tableId)
+  && s.tableId && s.tableId !== tableId ? S.tables.find(t => t.id === s.tableId) || null : null;
+function finFollow(to) {
+  // rozpísaná objednávka stola ide tiež za účtom (ako „➡ Presunúť“ pri rozpísanej zo stola, ktorý už neexistuje) – ale len keď
+  // tam naozaj išiel aj účet (všetky jej nezaplatené objednávky sú teraz na cieľovom stole, draftOrphanTo); keď tam išla len hra,
+  // ostane ako karta na Stoloch („➡ Presunúť na …“ / „naťukaj ju na správny stôl“); bez confirm() (openTable / draftKeep) –
+  // volá sa tesne pred prekreslením
+  const from = tableId; draftSave();
+  const d0 = draftGet(from, true), w = !!d0 && draftOrphanTo(d0).one === to.id;
+  if (w) { ownMark(d0.o, d0.t); draftMove(from, to.id); }
+  tableId = to.id; tblModal = 'attr'; moveOrderId = null; addToBar = false;
+  const d = draftGet(to.id, true); cart = d ? d.c : []; orderNote = d ? d.n : ''; draftLast = draftKey() || ''; draftLastAt = d ? d.t : 0;
+  toast(w ? `🧾 Účet aj hry medzitým presunuli na ${to.name} – rozpísané Ukončiť je tu, skontroluj a potvrď`
+    : `🧾 Hru medzitým presunuli na ${to.name} – rozpísané Ukončiť je tu, skontroluj a potvrď${d0 ? ' (rozpísaná objednávka pôvodného stola je na Stoloch)' : ''}`, 5000);
+}
+function renderKeepFin(keep) {
+  if (!keep && finishFormOpen()) {
+    const sid = slug(finishSessionId), pi = $('#finPads-' + sid), ti = $('#finTable-' + sid);
+    keep = { id: finishSessionId, price: $('#finPrice-' + sid).value, table: ti && ti.value !== ti.dataset.def ? ti.value : null, pads: pi ? pi.value : null, sig: pi ? pi.dataset.pads : '' };
+  }
+  const to = keep ? finFollowTo(S.sessions.find(x => x.id === keep.id)) : null;
+  if (to) finFollow(to);
+  finKeep = keep || null;
+  try { render(); } finally { finKeep = null; }
+}
+// Ťuk na ovládač sa ukáže hneď (zmena je v zariadení hneď), aj keď živé prekreslenie práve stojí (safeRender: otvorený formulár
+// Ukončiť inej hry, fokus v políčku, ktoré ťuk na tlačidlo nezavrel – iPhone, rozbalený výber stola) – inak by sa na dlaždici
+// ukázal až po potvrdení servera (pri pomalom spojení o sekundy) a obsluha by ťukla znova. Rozpísané Ukončiť zachová renderKeepFin.
+const padShowNow = () => setTimeout(() => renderKeepFin(), 0);
+// Po odpovedi servera: chyba → prekresliť hneď (ukázať skutočný stav); inak ako živá zmena (safeRender – zmenu už ukázal
+// padShowNow; kým obsluha píše sumu alebo čokoľvek iné, ďalšie prekreslenie by jej zavrelo klávesnicu)
+async function padAdd(id) {
+  if (!padGate(id)) return;
+  const t0 = now();   // čas ťuknutia (aj pri pomalom spojení hláška ukáže ten istý čas, ako je na dlaždici)
+  const pr = call('POST', '/api/sessions/' + id + '/pad'); padShowNow();
+  let ok = false;
+  try { await pr; ok = true; const s = S.sessions.find(x => x.id === id); toast(`🎮 Extra ovládač${s ? ' – ' + s.name : ''}: počíta sa od ${hhmmOf(t0)}`); }
+  catch (e) {   // fail() / call() hlášku už dali; prerušená transakcia (bez e.code) ani po zopakovaní nie → nikdy potichu
+    if (e && !e.code && !e.shown) toast('⚠ 🎮 Ovládač sa nemusel uložiť (spojenie) – keď bude internet (● online), skontroluj dlaždicu; ak tam nie je, ťukni znova', 6000);
+  }
+  if (ok) safeRender(); else renderKeepFin();
+}
+async function padBack(id, key) {
+  if (!padGate(id)) return;
+  const pr = call('PUT', '/api/sessions/' + id + '/pad', { key }); padShowNow();
+  let ok = false;
+  try { const r = await pr; ok = true; toast(r === 'undo' ? '🎮 Ovládač odobratý – bol len chvíľu, nepočíta sa' : '🎮 Ovládač vrátený – ďalej sa nepočíta'); }
+  catch (e) {
+    if (e && !e.code && !e.shown) toast('⚠ 🎮 Vrátenie ovládača sa nemuselo uložiť (spojenie) – keď bude internet (● online), skontroluj dlaždicu; ak ešte beží, ťukni „↩ Vrátili“ znova', 6000);
+  }
+  if (ok) safeRender(); else renderKeepFin();
+}
 let finishSessionId = null;   // id sedenia, ktoré sa práve ukončuje (zobrazí inline formulár so sumou)
 let queueFormType = null;     // typ atrakcie, pre ktorý je otvorený formulár "+ Rezervácia"
 let startFormStation = null;  // id stanice, pre ktorú je otvorený formulár na spustenie hry (výber času)
@@ -3206,13 +3385,26 @@ function sessionFinishBlock(s) {
   // "návrh" (suggestPrice) sa dá za jednotlivú atrakciu vypnúť (napr. biliard s fyzickým počítadlom) - vtedy
   // sa síce položka aj tak zapíše prepojená na cenník (kvôli kategórii), ale suma sa nepredvypĺňa a zadáva sa ručne.
   const suggested = (mi && st.suggestPrice !== false) ? attrSuggestedPrice(mi, s.startedAt) : null;
+  // (2026-12-05) 🎮 extra ovládače: vlastné políčko so sumou; finKeep (renderKeepFin) = čo bolo rozpísané pred prekreslením.
+  // Pri ťuku na ovládač inej hry (keep.sig) ostane všetko ako bolo, aj podpis ovládačov, z ktorých rozpísaná suma vznikla –
+  // keď sa medzitým zmenili, Potvrdiť to zachytí. Po takom zachytení (bez sig) ostane suma za hru a stôl, za ovládače nový návrh.
+  const pc = padsCost(s, now()), keep = finKeep && finKeep.id === s.id ? finKeep : null;
+  const kSig = keep && typeof keep.sig === 'string' ? keep.sig : null;
+  // stôl: zachová sa len ten, ktorý obsluha sama vybrala (keep.table), inak aktuálny stôl hry (ako hlavička dlaždice). Keď vybraný
+  // stôl medzitým zmizol (presun účtu, zaplatený dočasný), navrch „⚠ vyber znova“ – nikdy nie potichu „Zaplatiť hneď“
+  const vis = visibleTables(s.tableId), kT = keep && typeof keep.table === 'string' ? keep.table : null;
+  const lost = kT !== null && kT !== '' && !vis.some(tb => tb.id === kT), selT = kT !== null ? kT : (s.tableId || '');
   // (2026-10-31) type="text" + inputmode="decimal" (aj ostatné desatinné políčka): na iPhone ide napísať aj čiarku, pri type="number" len bodka;
   // čiarku aj bodku prečíta confirmFinishSession / num()
-  return `<input id="finPrice-${sid}" type="text" inputmode="decimal" autocomplete="off" placeholder="Suma €, napr. 7,10" style="margin-top:2px" value="${suggested != null ? Number(suggested).toFixed(2).replace('.', ',') : ''}">
+  return `${pc.list.length ? '<label class="muted" style="font-size:13px;display:block">🎮 Hra – suma €</label>' : ''}<input id="finPrice-${sid}" type="text" inputmode="decimal" autocomplete="off" placeholder="Suma €, napr. 7,10" style="margin-top:2px" value="${keep ? esc(keep.price) : suggested != null ? Number(suggested).toFixed(2).replace('.', ',') : ''}">
     ${suggested != null ? `<p class="muted" style="font-size:12px;margin:4px 0 0">Návrh podľa cenníka: ${eur(mi.price)}/hod × ${fmtDur(now() - s.startedAt)} (zaokrúhlené na pol hodiny) – dá sa prepísať</p>` : ''}
-    <select id="finTable-${sid}" style="margin-top:2px">
+    ${pc.list.length ? `<label class="muted" style="font-size:13px;display:block;margin-top:6px">${PAD_ITEM} – suma € (${pc.list.length} ${padsWord(pc.list.length)})</label>
+    <input id="finPads-${sid}" data-pads="${esc(kSig != null ? kSig : padsSig(s))}" type="text" inputmode="decimal" autocomplete="off" placeholder="Suma €, napr. 1,50" style="margin-top:2px" value="${kSig != null && keep.pads != null ? esc(keep.pads) : pc.rate ? pc.total.toFixed(2).replace('.', ',') : ''}">
+    <p class="muted" style="font-size:12px;margin:4px 0 0">${pc.list.map(p => `${hhmmOf(p.at)}–${p.end ? hhmmOf(p.end) : 'teraz'} (${fmtDur(p.ms)})`).join(', ')}${pc.rate ? ` × ${eur(pc.rate)}/hod, každý zvlášť zaokrúhlený na pol hodiny – dá sa prepísať, 0 = nepripísať` : ' – sadzba za ovládač nie je nastavená (Nastavenia → Atrakcie), zadaj sumu sám'}</p>` : ''}
+    <select id="finTable-${sid}" data-def="${esc(s.tableId || '')}" style="margin-top:2px">
+      ${lost ? '<option value="?" selected>⚠ Vybraný stôl už nie je – vyber znova</option>' : ''}
       <option value="">💶 Zaplatiť hneď (hotovosť)</option>
-      ${visibleTables(s.tableId).map(tb => `<option value="${tb.id}" ${tb.id === s.tableId ? 'selected' : ''}>🧾 Pripísať na účet: ${esc(tb.name)}</option>`).join('')}
+      ${vis.map(tb => `<option value="${tb.id}" ${!lost && tb.id === selT ? 'selected' : ''}>🧾 Pripísať na účet: ${esc(tb.name)}</option>`).join('')}
     </select>
     <div class="row" style="gap:6px;margin-top:2px;flex-wrap:wrap">
       <button class="btn ok" style="width:auto;padding:6px 10px;font-size:13px" onclick="event.stopPropagation();confirmFinishSession('${s.id}')">Potvrdiť</button>
@@ -3279,8 +3471,9 @@ function stationTile(st) {
     <div class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">
       <button class="btn ok" style="width:auto;padding:6px 10px;font-size:13px" onclick="event.stopPropagation();finishSessionId='${s.id}';render()">Ukončiť</button>
       <button class="btn ghost" style="width:auto;padding:6px 10px;font-size:13px" onclick="event.stopPropagation();sessTablePickId='${s.id}';movePickGroup=null;render()">🧾 ${s.tableId ? 'Iný stôl' : 'Na stôl'}</button>
+      ${padAddBtn(s)}
       <button class="btn ghost" style="width:auto;padding:6px 10px;font-size:13px" onclick="event.stopPropagation();cancelSession('${s.id}')">Zrušiť</button>
-    </div></div>`;
+    </div>${padsLines(s)}</div>`;
 }
 let sessTablePickId = null;   // bežiaca hra, pre ktorú sa práve vyberá stôl
 async function pickSessTable(tid) {
@@ -3417,17 +3610,38 @@ async function confirmFinishSession(id, restart) {
   if (!(price >= 0)) return toast('Zadaj platnú sumu');
   const tableSel = $('#finTable-' + sid);
   const targetTableId = tableSel ? tableSel.value : '';
+  // (2026-12-05) stôl: „⚠ vyber znova“ (vybraný stôl medzitým zmizol) sa neodošle. Hru medzitým presunuli na iný stôl (iné zariadenie)
+  // a obsluha výber nemenila → formulár znova s aktuálnym stolom (inak by hra šla na starý stôl, ktorý už nie je jej)
+  if (targetTableId === '?') return toast('Vyber, či zaplatiť hneď, alebo na ktorý účet hru pripísať', 4000);
+  const tblMine = tableSel && targetTableId !== tableSel.dataset.def ? targetTableId : null;
+  // 🎮 extra ovládače: suma z vlastného políčka. Keď sa medzitým zmenili (iné zariadenie pridalo / vrátilo ovládač), formulár sa
+  // ukáže znova s novým návrhom (zadaná suma za hru aj stôl vybraný obsluhou ostanú) – nič sa neodošle naslepo
+  const padIn = $('#finPads-' + sid);
+  if (tableSel && tblMine === null && (s.tableId || '') !== (tableSel.dataset.def || '')) {
+    const nt = s.tableId && S.tables.find(x => x.id === s.tableId);
+    // (stôl obrazovky zanikol – appka ide za hrou, hlášku dá finFollow)
+    if (!finFollowTo(s)) toast(nt ? `🧾 Hru medzitým presunuli na ${nt.name} – skontroluj a potvrď znova` : '🧾 Hru medzitým dali bez stola (platí sa hneď) – skontroluj a potvrď znova', 5000);
+    return renderKeepFin({ id, price: priceStr, table: null, pads: padIn ? padIn.value : null, sig: padIn ? padIn.dataset.pads : '' });
+  }
+  if ((padIn ? padIn.dataset.pads : '') !== padsSig(s)) {
+    toast('🎮 Medzitým sa zmenili extra ovládače – skontroluj sumu a potvrď znova', 5000);
+    return renderKeepFin({ id, price: priceStr, table: tblMine });
+  }
+  const padPrice = padIn ? parseFloat(String(padIn.value).replace(/\s|€/g, '').replace(',', '.')) : 0;
+  if (!(padPrice >= 0)) return toast('Zadaj sumu za extra ovládač (aj 0)');
   finishingSession = true;
   try {
     await call('DELETE', '/api/sessions/' + id + '/finish', {
-      price, waiter: store.get('waiter', ''), durationText: fmtDur(now() - s.startedAt), tableId: targetTableId || null
+      price, padPrice, waiter: store.get('waiter', ''), durationText: fmtDur(now() - s.startedAt), tableId: targetTableId || null
     });
   } finally { finishingSession = false; }
   finishSessionId = null;
   toast(targetTableId ? 'Pripísané na účet stola ✓' : 'Zaplatené ✓');
   // Rýchle opakované spustenie - hneď po ukončení naskočí nová hra na tej istej stanici (šetrí klikanie pri stálych hráčoch)
   if (restart) {
-    try { await call('POST', '/api/sessions', { stationId: s.stationId, waiter: store.get('waiter', '') }); toast('Nová hra spustená ✓'); }
+    // (2026-12-05) extra ovládač sa do novej hry neprenáša (môže to byť už iná partia) – hláška pripomenie pridať ho znova
+    try { await call('POST', '/api/sessions', { stationId: s.stationId, waiter: store.get('waiter', '') });
+      toast(padsOf(s).some(p => !p.end) ? 'Nová hra spustená ✓ – extra ovládač sa neprenáša: ak ho majú ďalej, ťukni „🎮 + Ovládač“' : 'Nová hra spustená ✓', 6000); }
     catch (e) { /* napr. stanicu medzitým spustil niekto iný - toast o chybe už dal call() */ }
   }
   render();
@@ -3530,15 +3744,20 @@ function openTable(id) {
 // Atrakcie priamo z účtu stola - fyzicky pridáš atrakciu (napr. ping-pong) na tento stôl, s voľbou času
 // (teraz, alebo vlastný čas, ak sa zabudlo zapísať pri štarte), a potom ju tu vieš aj ukončiť/zrušiť.
 function attractionsOnTableBlock(id) {
-  const active = S.sessions.filter(s => s.tableId === id);
+  // (2026-12-05) hru, ktorej formulár Ukončiť je práve otvorený v tomto okienku, nechať tu, aj keď ju medzitým presunuli na iný stôl
+  // (iné zariadenie) – inak by rozpísané sumy zmizli a Potvrdiť by nebolo kde; Potvrdiť ju potom pripíše na jej nový stôl
+  const fe = finishSessionId && $('#finPrice-' + slug(finishSessionId)), fl = fe && fe.closest('[data-fintbl]');
+  const keepFin = fl && fl.dataset.fintbl === id ? finishSessionId : null;
+  const active = S.sessions.filter(s => s.tableId === id || s.id === keepFin);
   const free = S.attractions.filter(a => !S.sessions.some(s => s.stationId === a.id));
   const tsid = slug(id);
-  const activeHtml = active.map(s => `<div class="line" style="align-items:flex-start;flex-direction:column;gap:6px">
-    <div class="n" style="width:100%"><b>🎮 ${esc(s.name)}</b><small> · ${finishSessionId === s.id ? 'odohraté' : 'hrá ·'} ${fmtDur(now() - s.startedAt)}</small></div>
-    ${finishSessionId === s.id ? sessionFinishBlock(s) : `<div class="row" style="gap:6px">
+  const activeHtml = active.map(s => `<div class="line" data-fintbl="${esc(id)}" style="align-items:flex-start;flex-direction:column;gap:6px">
+    <div class="n" style="width:100%"><b>🎮 ${esc(s.name)}</b><small> · ${finishSessionId === s.id ? 'odohraté' : 'hrá ·'} ${fmtDur(now() - s.startedAt)}${s.tableId !== id ? ` · → teraz ${(t => t ? 'na ' + esc(t.name) : 'bez stola')(S.tables.find(x => x.id === s.tableId))}` : ''}</small></div>
+    ${finishSessionId === s.id ? sessionFinishBlock(s) : `<div class="row" style="gap:6px;flex-wrap:wrap">
       <button class="btn ok" style="width:auto;padding:6px 10px;font-size:13px" onclick="finishSessionId='${s.id}';render()">Ukončiť</button>
+      ${padAddBtn(s)}
       <button class="btn ghost" style="width:auto;padding:6px 10px;font-size:13px" onclick="cancelSession('${s.id}')">Zrušiť</button>
-    </div>`}
+    </div>${padsLines(s)}`}
   </div>`).join('');
   // výber v krokoch (štvorčeky): 1) typ atrakcie (Biliard, Šípky, PS5…) -> 2) konkrétna atrakcia -> 3) spustiť
   const typeOf = a => a.type || 'Ostatné';
@@ -3706,7 +3925,9 @@ function renderTable() {
   // Tlačidlá sú spolu v jednom riadku - na mieste prvého z týchto blokov podľa rozloženia.
   const nAttr = S.sessions.filter(s => s.tableId === tableId).length, nRes = S.queue.filter(x => x.tableId === tableId).length;
   // (2026-10-15) väčšie tlačidlá – štvorčeky s veľkou ikonou, aby sa dobre trafilo prstom
-  const chip = (k, icon, label, extra, hot) => `<button class="btn ghost" style="width:100%;min-height:76px;padding:10px 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:15px;font-weight:700;${hot ? 'border-color:var(--ok);background:var(--okbg);' : ''}" onclick="tblModal='${k}';movePickGroup=null;attrPick={type:null,station:null,mode:'now',time:''};render()"><span style="font-size:26px;line-height:1">${icon}</span><span>${label}</span>${extra ? `<small style="font-size:12px;font-weight:700;${hot ? 'color:var(--ok)' : ''}">${extra}</small>` : ''}</button>`;
+  // (2026-12-05) čip okienka zruší aj rozbalený „↔ Na iný stôl“ objednávky (moveOrderId) – inak by pod okienkom potichu ostal
+  // a zastavil živé prekresľovanie (safeRender), napr. dlaždicu hry v okienku 🎮 Atrakcie
+  const chip = (k, icon, label, extra, hot) => `<button class="btn ghost" style="width:100%;min-height:76px;padding:10px 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:15px;font-weight:700;${hot ? 'border-color:var(--ok);background:var(--okbg);' : ''}" onclick="tblModal='${k}';moveOrderId=null;movePickGroup=null;attrPick={type:null,station:null,mode:'now',time:''};render()"><span style="font-size:26px;line-height:1">${icon}</span><span>${label}</span>${extra ? `<small style="font-size:12px;font-weight:700;${hot ? 'color:var(--ok)' : ''}">${extra}</small>` : ''}</button>`;
   const shown = k => !lay.hidden.has(k);
   const chipList = [
     shown('attractions') && S.attractions.length ? chip('attr', '🎮', 'Atrakcie', nAttr ? `${nAttr} hrá` : '', nAttr > 0) : '',
@@ -4915,7 +5136,9 @@ function moveDevCartBtn(k, dir) {
 // Nastavenie je pre každé zariadenie zvlášť (predvolene zapnuté), mení sa v Nastaveniach -> Zariadenie.
 const backAfterSend = () => store.get('backAfterSend', true) !== false;
 function afterSend() {
-  if (backAfterSend()) { tableId = null; tblModal = null; addToBar = false; cartOpen = false; render(); scrollTo(0, 0); }
+  // (2026-12-05) ako ‹ Stoly zavrie aj rozbalený výber „↔ Na iný stôl“ z účtu stola – na zozname stolov nie je. Strážny záznam histórie
+  // tak odpadne hneď a zoznam stolov sa vráti tam, kde bol pri otvorení stola, rovnako ako pri bežnom odoslaní.
+  if (backAfterSend()) { tableId = null; tblModal = null; moveOrderId = null; addToBar = false; cartOpen = false; render(); scrollTo(0, 0); }
   else render();
 }
 // posledná objednávka tohto stola, ktorá je ešte na bare (barman ju nepripravil) - dá sa k nej pridávať
@@ -5421,7 +5644,7 @@ document.addEventListener('keydown', e => { if (paidViewId && e.key === 'Escape'
 function moveOrderBlock(o) {
   if (moveOrderId !== o.id) return `<button class="btn ghost" style="width:auto;padding:6px 10px;font-size:13px" onclick="moveOrderId='${o.id}';moveOrderTarget='';movePickGroup=null;render()">↔ Na iný stôl</button>`;
   const others = visibleTables().filter(t => t.id !== (o.paidIn ? o.dest : o.tableId));
-  return `<div style="width:100%">
+  return `<div style="width:100%" data-move-pick="${o.id}">
     <div class="row" style="justify-content:space-between;gap:6px"><b style="font-size:14px">↔ #${o.no} prepísať na iný stôl</b>
       <button class="btn ghost" style="width:auto;padding:6px 12px" onclick="moveOrderId=null;render()">Zrušiť</button></div>
     ${tablePickHtml(others, moveOrderTarget, 'pickMoveOrderTarget')}</div>`;
@@ -6984,12 +7207,14 @@ function renderSettings() {
             ? `<option value="auto" selected>⏱ Suma podľa času</option><option value="manual">✎ Pýtať sumu ručne</option>`
             : `<option value="auto">⏱ Suma podľa času</option><option value="manual" selected>✎ Pýtať sumu ručne</option>`}
         </select>
-        <button class="del" onclick="delAttraction('${a.id}')">Zmazať</button></div>`).join('') || '<p class="muted">Zatiaľ žiadne atrakcie.</p>'}</div>
+        <button class="del" onclick="delAttraction('${a.id}')">Zmazať</button>
+        <label class="muted" style="grid-column:2/-1;display:flex;align-items:center;gap:6px;font-size:13px;margin:0;flex-wrap:wrap" title="Sadzba za každý ovládač navyše – počíta sa od jeho pridania pri bežiacej hre. Prázdne = bez tlačidla 🎮 + Ovládač.">🎮 Extra ovládač
+          <input style="width:84px;padding:6px 8px" type="text" inputmode="decimal" autocomplete="off" placeholder="—" value="${a.padRate > 0 ? String(a.padRate).replace('.', ',') : ''}" onchange="call('PUT','/api/attractions/${a.id}',{padRate:this.value}).catch(()=>{})"> €/hod <span style="font-size:12px">(prázdne = bez ovládača)</span></label></div>`).join('') || '<p class="muted">Zatiaľ žiadne atrakcie.</p>'}</div>
       ${S.attractions.length > 1 ? '<p class="muted" style="font-size:12px;margin:6px 0 0">Podrž ⠿ a presuň – zmení sa poradie (aj v akom poradí sa zobrazujú v Atrakciách).</p>' : ''}
       <div class="set-row t" style="grid-template-columns:1fr 1fr auto;margin-top:10px"><input id="newAName" placeholder="Názov, napr. 7">
       <input id="newAType" placeholder="Typ, napr. Biliard">
       <button class="btn" style="width:auto" onclick="addAttraction()">Pridať</button></div>
-      <p class="muted" style="font-size:12px;margin-top:6px">Atrakcie s rovnakým typom sa v záložke Atrakcie zoskupia pod jeden nadpis. Prepojením na cenníkovú položku (v Menu vyššie – jej cena = € za hodinu) sa tržba z atrakcie počíta jednotne s cenníkom (kategória, uzávierka). Pri každej atrakcii vyberieš, čo sa stane po kliknutí na Ukončiť: „⏱ Suma podľa času" predvyplní sumu podľa odohraného času, zaokrúhlenú na pol hodiny (35 min ≈ pol sadzby, 55 min ≈ celá sadzba) – dá sa vždy prepísať. „✎ Pýtať sumu ručne" nechá pole prázdne a sumu zadáš sám (napr. biliard s fyzickým počítadlom) – prepojenie na cenník (kvôli kategórii) môže ostať, len sa cena nebude navrhovať. Atrakcia bez prepojenia na cenník sa vždy pýta ručne. Viac atrakcií môže zdieľať tú istú cenníkovú položku (napr. 3 biliardové stoly).</p></div>`;
+      <p class="muted" style="font-size:12px;margin-top:6px">Atrakcie s rovnakým typom sa v záložke Atrakcie zoskupia pod jeden nadpis. Prepojením na cenníkovú položku (v Menu vyššie – jej cena = € za hodinu) sa tržba z atrakcie počíta jednotne s cenníkom (kategória, uzávierka). Pri každej atrakcii vyberieš, čo sa stane po kliknutí na Ukončiť: „⏱ Suma podľa času" predvyplní sumu podľa odohraného času, zaokrúhlenú na pol hodiny (35 min ≈ pol sadzby, 55 min ≈ celá sadzba) – dá sa vždy prepísať. „✎ Pýtať sumu ručne" nechá pole prázdne a sumu zadáš sám (napr. biliard s fyzickým počítadlom) – prepojenie na cenník (kvôli kategórii) môže ostať, len sa cena nebude navrhovať. Atrakcia bez prepojenia na cenník sa vždy pýta ručne. Viac atrakcií môže zdieľať tú istú cenníkovú položku (napr. 3 biliardové stoly). 🎮 Extra ovládač (napr. PS5): € za hodinu za každý ovládač navyše – pri bežiacej hre sa objaví tlačidlo „🎮 + Ovládač“, ovládač sa počíta od jeho pridania (zaokrúhlené na pol hodiny, „↩ Vrátili“ ho zastaví) a pri Ukončiť sa pripíše ako samostatná položka „🎮 Extra ovládač“. Prázdne = bez tlačidla. <b>Pred prvým zadaním sadzby obnov appku na všetkých zariadeniach (dole „verzia 2026-12-05“ alebo novšia)</b> – staršia verzia pri Ukončiť ovládač nezaúčtuje.</p></div>`;
 
   const noPctSet = new Set((S.access && S.access.noPctItems) || []);
   // každá kategória zbalená (prehľadnejšie); v hlavičke vidno, koľko jej položiek je bez % - rozbalí sa ťuknutím
