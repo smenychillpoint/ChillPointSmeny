@@ -875,6 +875,15 @@
     if (f && f.id) ch = fill(f, contactOf({ id: f.id, ...(bookings[f.id] || {}) }), contactsLoaded) || ch;
     return ch;
   }
+  // (2026-12-04) to isté pre 🪑 stôl laser game: formulár otvorený skôr, než prišli rezervácie stolov z Objednávok (queue), nemal stôl
+  // a Uložiť by ho potichu zmazalo (vetva „stôl odobratý“). Keď queue príde, stôl sa doplní – ak ho vedúci medzitým sám nevybral.
+  // Kým sa nedoplní (tblLate), Uložiť sa nepustí (saveForm).
+  function fillLateTable() {
+    if (!f || !f.tblLate || !queueLoaded) return;
+    const q = tableQOf(bookings[f.id]), qd = q && q.reserveAt ? new Date(q.reserveAt) : null;
+    if (q && !f.tableId) { f.tableId = q.tableId || ''; f.tableAt = qd ? pad(qd.getHours()) + ':' + pad(qd.getMinutes()) : ''; tblPickG = tblGrpOf(f.tableId); }
+    f.tblLate = false;
+  }
   function contactPatchOf(k, o, ok, root, map) {
     if (!canSeeContact()) return {};
     const ph = String(o.phone || '').trim(), em = String(o.email || '').trim();
@@ -1309,10 +1318,20 @@
     }
     return null;
   }
-  // ⏳ rezervácia stola nemá dĺžku – predbežná ho drží 2 hodiny pred aj po svojom čase
-  const TBL_PRE_MS = 2 * 3600e3;
-  const tblPreHit = (tableId, ts, ownQ) => qList().find(q => q.pre === true && q.tableId === tableId && !q.type && q.id !== ownQ && q.reserveAt && Math.abs(q.reserveAt - ts) < TBL_PRE_MS) || null;
-  const tblPreMsg = q => `Stôl ${tableName(q.tableId) || ''} je o ${showT(qTime(q))} predbežne rezervovaný pre ${q.name} – vyber iný stôl alebo čas, alebo tú rezerváciu najprv zruš.`;
+  // ⏳ rezervácia stola nemá dĺžku – drží stôl 2 hodiny pred aj po svojom čase (bez času = poradovník „teraz“ v Objednávkach sa nekontroluje)
+  // (2026-12-04) KAŽDÁ rezervácia stola, nielen predbežná – majiteľ: „keď rezervuješ nejaký stolík a už je rezervovaný pre niekoho iného,
+  // tak to nepustí … lebo potom budú nastávať chyby“. Predtým bežná rezervácia len svietila 📌 pri stole vo výbere. Rovnako Objednávky (queuePreHit).
+  const TBL_HOLD_MS = 2 * 3600e3;
+  const tblNear = (q, tableId, ts) => !!tableId && q.tableId === tableId && !q.type && !!q.reserveAt && !!ts && Math.abs(q.reserveAt - ts) < TBL_HOLD_MS;
+  // ownQ = vlastné záznamy (id alebo zoznam) – úprava sa nebije sama so sebou; old = {tableId, ts} pôvodný stôl a čas upravovaného záznamu:
+  // prekrytie, ktoré bolo už predtým (staré dvojité rezervácie spred tejto kontroly), úpravu (napr. poznámky) nezablokuje – len nové prekrytie
+  const tblPreHit = (tableId, ts, ownQ, old) => { const own = [].concat(ownQ || []);
+    return qList().find(q => !own.includes(q.id) && tblNear(q, tableId, ts) && !(old && tblNear(q, old.tableId, old.ts))) || null; };
+  const tblOld = id => { const q = id && queueMap[id]; return q ? { tableId: q.tableId, ts: q.reserveAt } : null; };
+  // stôl zmazaný v Nastaveniach → „(už zmazaný v Nastaveniach)“ namiesto prázdneho názvu; whole = úprava celej skupiny (tam sa stôl
+  // vybrať nedá). Radšej „presuň“ ako len „zruš“ – zrušenie zapíše ✕ Zrušené, akoby rezerváciu zrušil zákazník.
+  const tblPreMsg = (q, whole) => { const tn = tableName(q.tableId);
+    return `${tn ? 'Stôl ' + tn : 'Stôl (už zmazaný v Nastaveniach)'} je o ${showT(qTime(q))} ${q.pre === true ? 'predbežne ' : ''}rezervovaný pre ${q.name} – ${whole ? 'zmeň čas alebo ten stôl uvoľni zo skupiny v Objednávkach' : 'vyber iný stôl alebo čas'}, alebo tú rezerváciu najprv presuň či zruš.`; };
   const isPerm = e => String((e && (e.code || e.message)) || '').toUpperCase().includes('PERMISSION');
   // ✓ Súhlasia: rezervácia platí (zhodí sa všade, kde je – aj stôl / atrakcia v Objednávkach)
   async function preYes(k, id) {
@@ -1584,9 +1603,13 @@
     // vlastné záznamy pri úprave (spojené stoly: ktorý stôl už má svoj záznam)
     const ownRecs = (liveIds || (tf.id ? [tf.id] : [])).filter(x => queueMap[x]).map(x => ({ id: x, ...queueMap[x] }));
     const ownOf = tid => (ownRecs.find(r => r.tableId === tid) || {}).id || '';
-    // ⏳ predbežná na inom stole drží miesto: pri skupine sa pozrie každý jej stôl
-    const hit = (joinT ? joinT.map(tid => tblPreHit(tid, rec.reserveAt, ownOf(tid))) : wholeT ? wholeT.map(t => tblPreHit(t.id, rec.reserveAt, '')) : liveIds ? liveIds.map(x => tblPreHit(queueMap[x].tableId, rec.reserveAt, x)) : [tblPreHit(tf.tableId, rec.reserveAt, tf.id)]).find(Boolean);
-    if (hit) return fail(tblPreMsg(hit));
+    // ⏳ / 📌 iná rezervácia stola drží miesto (2026-12-04 aj bežná, nielen predbežná): pri skupine sa pozrie každý jej stôl
+    // – bez načítaných rezervácií z Objednávok by kontrola nič nevidela, preto sa vtedy neuloží
+    if (!queueLoaded) return fail('Rezervácie stolov z Objednávok sa ešte načítavajú – skús Uložiť o chvíľu.');
+    const ownIds = ownRecs.map(r => r.id);
+    const hit = (joinT ? joinT.map(tid => tblPreHit(tid, rec.reserveAt, ownIds, tblOld(ownOf(tid)))) : wholeT ? wholeT.map(t => tblPreHit(t.id, rec.reserveAt, ''))
+      : liveIds ? liveIds.map(x => tblPreHit(queueMap[x].tableId, rec.reserveAt, ownIds, tblOld(x))) : [tblPreHit(tf.tableId, rec.reserveAt, tf.id, tblOld(tf.id))]).find(Boolean);
+    if (hit) return fail(tblPreMsg(hit, !!tf.ids && !tf.join));
     // všetko jedným zápisom od koreňa (queue + 📞 contacts), nech sa nič nezapíše len napoly
     const db = firebase.database(), qRef = db.ref('queue'), u = {}, at = Date.now();
     let ck = '';   // kľúč kontaktu (grp skupiny, inak id záznamu)
@@ -1973,7 +1996,7 @@
         aFrom: hhmm(b.aFrom) ? b.aFrom : '', aTo: hhmm(b.aFrom) && hhmm(b.aTo) ? b.aTo : '',
         name: b.name || '', phone: c.phone, email: c.email, cOk: contactsLoaded, players: +b.players > 0 ? b.players : '?', seat: b.seat || '', note: b.note || '',
         tableId: q ? (q.tableId || '') : '', tableAt: qd ? pad(qd.getHours()) + ':' + pad(qd.getMinutes()) : '',
-        arrive: arrOf(b) ? showT(b.arrive) : '', pre: isPre(b),
+        arrive: arrOf(b) ? showT(b.arrive) : '', pre: isPre(b), tblLate: !!(b.tableQ && !queueLoaded),
         items: gamesOf(b).map(g => ({ date: g.date, time: g.time })), err: '' };
     } else {
       const day = (preset && preset.day) || sheetDay, time = preset && preset.time;
@@ -2056,7 +2079,10 @@
     if (arrive && toMin(arrive) >= LATE_END) return fail('Príchod by bol až po 2:00 v noci – zadaj skorší čas.');   // pravidlá Firebase pustia najviac 25:59
     const tableAt = f.tableId ? bizTime(showT(f.tableAt || arrive || (f.items.find(it => it.date === f.day) || f.items[0]).time)) : '';
     if (f.tableId && !/^[0-2]\d:[0-5]\d$/.test(tableAt)) return fail('Zadaj čas, od kedy je stôl rezervovaný (napr. 18:00).');
-    const preHit = f.tableId ? tblPreHit(f.tableId, dateAt(f.day, tableAt), f.id ? (bookings[f.id] || {}).tableQ : '') : null;
+    // 🪑 stôl k laser game: iná rezervácia toho stola do 2 h pred / po (2026-12-04 aj bežná) = neuloží sa; vlastný stôl rezervácie sa nebije
+    const ownTq = f.id ? (bookings[f.id] || {}).tableQ : '';
+    if (((f.tableId || ownTq) && !queueLoaded) || f.tblLate) return fail('Rezervácie stolov z Objednávok sa ešte načítavajú – skús Uložiť o chvíľu.');
+    const preHit = f.tableId ? tblPreHit(f.tableId, dateAt(f.day, tableAt), ownTq, tblOld(ownTq)) : null;
     if (preHit) return fail(tblPreMsg(preHit));
     const seatV = seat || (f.tableId ? tableName(f.tableId) : '');
     const db = firebase.database(), id = f.id || db.ref(`${base()}/bookings`).push().key, u = {}, bp = `${base()}/bookings/${id}`, cp = `${base()}/contacts/${id}`;
@@ -3086,7 +3112,7 @@
     else if (!loaded && !loadErr) { app.innerHTML = html + '<p class="empty">Načítavam rezervácie…</p>'; return; }
     else html += view === 'cal' ? preBoxHtml() + calHtml() : view === 'sheet' ? preBoxHtml() + sheetHtml() : view === 'play' ? playHtml() : preBoxHtml() + listHtml();
     html += `<p class="empty" style="font-size:12px;margin-top:14px">${env === 'test' ? '🧪 Testovacia časť – sem idú rezervácie z webu, kým je plugin v režime „Test“.' : '🟢 Ostré rezervácie zákazníkov z webu.'} Čo tu pridáš, upravíš alebo zrušíš, sa hneď ukáže na webe (obsadené / voľné časy).</p>
-      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-03</footer>`;
+      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-04</footer>`;
     if (f) html += formHtml();
     else if (af) html += attrFormHtml();
     else if (tf) html += tblFormHtml();
@@ -3169,7 +3195,7 @@
     // 🪑 rezervácie stolov z Objednávok (queue) – aby bolo vidno stôl pri rezervácii laser game
     queueLoaded = false;
     const qRef = db.ref('queue');
-    const qCb = qRef.on('value', s => { queueMap = s.val() || {}; queueLoaded = true; scheduleOrphans(); renderSoon(); }, () => { queueLoaded = false; });
+    const qCb = qRef.on('value', s => { queueMap = s.val() || {}; queueLoaded = true; fillLateTable(); scheduleOrphans(); renderSoon(); }, () => { queueLoaded = false; });
     offFns.push(() => qRef.off('value', qCb));
     // 🎮 bežiace hry z Objednávok – rámik „Teraz v Objednávkach“ (2026-11-01c); keď sa nedajú čítať, rámik sa len neukáže
     sessions = {}; sessOk = false;

@@ -262,7 +262,7 @@ try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vy
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-04</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-04c</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -466,6 +466,8 @@ let attrDragOverId = null;   // id atrakcie, nad ktorou je práve prst/kurzor pr
 let tableDragId = null;      // id stola, ktorý sa práve ťahá (preusporiadanie v Nastaveniach)
 let tableDragOverId = null;  // id stola, nad ktorým je práve prst/kurzor pri ťahaní
 let itemOptionsFor = null;   // id položky menu, pre ktorú je otvorený výber možností (napr. sóda/ľad/príchuť) pri objednávaní
+// (2026-12-04b, kontrola) pripomienka navrchu okienka, stôl, pri ktorom sa okienko otvorilo, a otázky položky pri poslednom vykreslení
+let itemOptionsHint = '', itemOptionsTable = null, itemOptionsSig = '';
 let itemOptionsPicks = {};   // { indexSkupiny: indexVybranejMožnosti } pre aktuálne otvorený výber
 let settingsTab = 'stoly';   // aktívna záložka v Nastaveniach (stoly/menu/atrakcie/zamestnanci/zariadenie) - nech nie je všetko na jednej dlhej stránke
 // Ručne nastavený "pracovný deň" (YYYY-MM-DD) - keď čašník pracuje cez polnoc a chce, aby sa nové platby
@@ -569,6 +571,19 @@ const parseISODate = s => { const [y, mo, da] = s.split('-').map(Number); return
 // "YYYY-MM-DD" -> krátky zápis "D.M." pre odznak v hlavičke
 const dayShort = s => { const [y, mo, da] = s.split('-').map(Number); return `${da}.${mo}.`; };
 const str = (v, max = 100) => String(v ?? '').trim().slice(0, max);
+// (2026-12-04c, kontrola 4) poznámka položky na bar = najviac 80 znakov; rez nesmie rozpoliť emoji (🧊, 🍋 = 2 znaky v JS → ostal by „�“)
+// (kontrola 5) to isté pri poznámke k objednávke (120)
+const NOTE_MAX = 80, noteCut = (v, max = NOTE_MAX) => String(v ?? '').slice(0, max).replace(/[\uD800-\uDBFF]+$/, '');
+// (kontrola 5) dlhá poznámka položky: dopredu idú možnosti otázok s ×N a povinných otázok – podľa nich sa účtuje a leje (inak by rez
+// odstrihol napr. „Veľká“ za šiestimi prísadami a bar by veľkosť nevidel), až potom sa reže; bez visiaceho „ · “. Kratšia sa nemení.
+function noteFit(mi, note) {
+  const s = String(note ?? ''); if (s.length <= NOTE_MAX) return s;
+  // poradie: možnosti otázok s ×N (podľa nich sa účtuje), potom povinných otázok, potom ostatné (inak v pôvodnom poradí)
+  const mul = new Set(), req = new Set();
+  itemQs(mi).forEach(g => { const m = g.choices.some(c => optChoice(c).mult > 1); if (m || optReq(g)) g.choices.forEach(c => (m ? mul : req).add(optChoice(c).label)); });
+  const rank = p => mul.has(p.trim()) ? 0 : req.has(p.trim()) ? 1 : 2;
+  return noteCut(s.split(' · ').map((p, i) => [rank(p), i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]).join(' · ')).replace(/[\s·]+$/, '');
+}
 const num = v => Math.round(Number(String(v ?? '').replace(',', '.')) * 100) / 100;
 function fail(msg) { toast(msg); const e = new Error(msg); e.shown = true; throw e; }
 // ---------- 🎯 Laser game – rozdelím pri platení (2026-10-26) ----------
@@ -611,7 +626,7 @@ function buildOrderItems(list) {
     else if (discountPct > 0) price = Math.round(origPrice * (1 - discountPct / 100) * 100) / 100;
     // poznámka + 🧊 ľad / 🥤 poháre podľa nastavenia kategórie (extrasNote)
     // (pri "Zopakovať objednávku" už poznámka ľad/poháre obsahuje – vtedy sa nepridáva znova)
-    const base = str(i.note, 80), had = /🧊|bez ľadu|ľad zvlášť|🥤/.test(base);
+    const base = noteFit(mi, str(i.note, 200)), had = /🧊|bez ľadu|ľad zvlášť|🥤/.test(base);
     const ex = had ? '' : extrasNote(i), note = [base, ex].filter(Boolean).join(' · ');
     const rec = { menuId: mi.id, name: mi.name, price, qty: Math.max(1, Math.min(999, (i.qty | 0) * mult)), note: str(note, 140) };
     if (mult > 1) rec.mult = mult;
@@ -955,6 +970,8 @@ async function callInner(m, [col, id, action], body) {
     if (m === 'POST' && action === 'removeItem') {
       const name = str(body.name, 60); if (!name) fail('Chýba názov položky');
       const price = num(body.price);
+      // (2026-12-04c, kontrola 4) orig = pôvodná cena riadka z účtu stola (bez neho – stará verzia appky – ako doteraz)
+      const orig = body.orig != null && body.orig !== '' && !isNaN(num(body.orig)) ? num(body.orig) : null;
       let remaining = Math.max(1, Math.min(999, body.qty | 0 || 1));
       const os = tableOrders(id).sort((a, b) => a.createdAt - b.createdAt);
       const u2 = {}; const delOrders = [];
@@ -963,6 +980,7 @@ async function callInner(m, [col, id, action], body) {
         let changed = false;
         const items = o.items.map(it => {
           if (remaining <= 0 || it.name !== name || it.price !== price) return it;
+          if (orig != null && (it.origPrice != null ? it.origPrice : it.price) !== orig) return it;
           const take = Math.min(remaining, it.qty);
           remaining -= take; changed = true;
           return { ...it, qty: it.qty - take };
@@ -1182,9 +1200,16 @@ async function callInner(m, [col, id, action], body) {
       const acc = S.access || {}, ua = {};
       if (acc.catColors) ua.catColors = acc.catColors.map(x => x && x.n === from ? { ...x, n: to } : x).filter(Boolean);
       if (acc.catOrder) ua.catOrder = acc.catOrder.map(x => x === from ? to : x);
-      // 🧩 spoločné možnosti priradené celej kategórii idú s ňou
-      if ((acc.optSets || []).some(s => s && Array.isArray(s.cats) && s.cats.includes(from)))
-        ua.optSets = acc.optSets.map(s => s && Array.isArray(s.cats) && s.cats.includes(from) ? { ...s, cats: s.cats.map(x => x === from ? to : x) } : s).filter(Boolean);
+      // 🧩 spoločné možnosti priradené celej kategórii idú s ňou; (kontrola 5) stará sada s novým názvom (kategóriu kedysi zmazali – v 🧩
+      // sa už nedala odkliknúť) ustúpi ako zľava nižšie, inak by premenovaná kategória zdedila cudzie (aj povinné) otázky
+      const hasC = s => s && Array.isArray(s.cats) && (s.cats.includes(from) || s.cats.includes(to));
+      if ((acc.optSets || []).some(hasC))
+        ua.optSets = acc.optSets.map(s => hasC(s) ? { ...s, cats: s.cats.filter(x => x !== to).map(x => x === from ? to : x) } : s).filter(Boolean);
+      // (2026-12-04c, kontrola 3) aj zamestnanecká zľava, 🧊 ľad / 🥤 poháre a iné % z tržby kategórie (sú podľa názvu) – inak by po
+      // premenovaní prestali platiť; starý záznam s novým názvom (z kedysi zmazanej kategórie) ustúpi – (kontrola 4) aj keď premenovaná
+      // kategória vlastný záznam nemá, inak by zdedila cudziu zľavu / % (aj spätne pre zaplatené)
+      ['staffDisc', 'catExtras', 'catPct'].forEach(k => { if (Array.isArray(acc[k]) && acc[k].some(x => x && (x.n === from || x.n === to)))
+        ua[k] = acc[k].filter(x => x && x.n !== to).map(x => x.n === from ? { ...x, n: to } : x); });
       if (Object.keys(ua).length) await db.ref('access').update(ua);
       return;
     }
@@ -1206,7 +1231,7 @@ async function callInner(m, [col, id, action], body) {
       const r = await db.ref('meta/lastNo').transaction(n => ((n || 0) % 999) + 1);
       // skipBar: rovno zapísané na účet stola bez posielania na bar (napr. položky, ktoré netreba pripraviť)
       const rec = { no: r.snapshot.val(), tableId: table.id, tableName: table.name,
-        waiter: str(body.waiter, 30), note: str(body.note, 120), items, status: body.skipBar ? 'vydana' : 'nova', createdAt: now() };
+        waiter: str(body.waiter, 30), note: noteCut(str(body.note, 200), 120), items, status: body.skipBar ? 'vydana' : 'nova', createdAt: now() };
       if (body.skipBar) rec.vydanaAt = now();
       if (staff) rec.staff = true;
       // ⏰ na neskôr: čas do 24 h dopredu (na bare sa ukáže až 10 min pred ním)
@@ -1299,7 +1324,7 @@ async function callInner(m, [col, id, action], body) {
       const sec = !dt && body.sec && uzSectors().some(s => s.n === body.sec) ? str(body.sec, 30) : '';
       const guest = str(dt ? guestOf(dt.id) : who, 40);
       const r = await db.ref('meta/lastNo').transaction(n => ((n || 0) % 999) + 1);
-      const no = r.snapshot.val(), t0 = now(), waiter = str(body.waiter, 30), note = str(body.note, 120);
+      const no = r.snapshot.val(), t0 = now(), waiter = str(body.waiter, 30), note = noteCut(str(body.note, 200), 120);
       const payKey = db.ref('orders').push().key, tkKey = db.ref('orders').push().key;
       const u = {};
       // platba: položky ako pri paySome (at = kedy sa objednalo – teraz)
@@ -1341,8 +1366,9 @@ async function callInner(m, [col, id, action], body) {
         d.setHours(h, mi, 0, 0);
         rec.reserveAt = d.getTime();
         // (2026-11-02) ⏳ predbežná = miesto podržané, čakáme na vyjadrenie; na jej miesto sa nedá rezervovať (bez času = poradovník „teraz“, ten sa nekontroluje)
+        // (2026-12-04c) stôl drží KAŽDÁ jeho rezervácia (2 h pred / po), nielen predbežná – hláška povie, pre koho je stôl rezervovaný
         const hit = queuePreHit(rec);
-        if (hit) fail(`Na ${fmtQDateTime(hit.reserveAt)} tu má predbežnú rezerváciu ${hit.name} – vyber iný čas${rec.type ? '' : ' alebo stôl'}`);
+        if (hit) fail(rec.type ? `Na ${fmtQDateTime(hit.reserveAt)} tu má predbežnú rezerváciu ${hit.name} – vyber iný čas` : `${queueTblMsg(hit)} – vyber iný stôl alebo čas`);
         if (body.pre) rec.pre = true;
       }
       return db.ref('queue').push(rec);
@@ -1749,6 +1775,7 @@ function tryRender() {
   // formulári Ukončiť odkladá – a platby by medzitým dostali zlý deň)
   if (serverOffset !== null && expireBizDay()) toast('🌙 Pracovný deň sa vrátil na automatický (dnešok)');
   onData({ tables: live.tables, menu: live.menu, orders: live.orders, categories: live.categories, employees: live.employees, access: live.access, queue: live.queue, attractions: live.attractions, sessions: live.sessions, queueLog: live.queueLog, board: live.board });
+  optLiveCheck();   // (2026-12-04b, kontrola) otvorené okienko možností podľa nových otázok (vedúci ich práve zmenil)
   // (2026-12-03d) stôl z odkazu #stol/<id> (samostatná stránka 💰 Výplat) – až teraz sú stoly načítané
   if (pendTable) { const id = pendTable; pendTable = null; if (role === 'casnik' && S.tables.some(t => t.id === id)) openTable(id); else toast('Ten stôl už nie je v zozname stolov'); }
   checkClock();
@@ -1996,9 +2023,10 @@ function beep(freqs) {
 }
 document.addEventListener('click', () => { if (actx?.state === 'suspended') actx.resume(); });
 
-function toast(msg) {
+// ms = ako dlho ostane (predvolene 2,2 s; dôležité upozornenia dlhšie – napr. 🔁 Zopakovať s vynechanými položkami)
+function toast(msg, ms = 2200) {
   const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg;
-  document.body.appendChild(d); setTimeout(() => d.remove(), 2200);
+  document.body.appendChild(d); setTimeout(() => d.remove(), ms);
 }
 // ---------- 🕐 (2026-12-03) výber času – CIFERNÍK, vždy 24 h ----------
 // Želanie majiteľa: „chcem kolečko ako bolo v Objednávkach, tam dám Potvrdiť“ a „nech mám hneď dole odoslať“. Do 2026-11-26
@@ -2176,7 +2204,7 @@ const payRank = o => o.status === 'vydana' ? 0 : o.status === 'hotova' ? 1 : 2;
 // nepípa ako nová objednávka). Stav sa číta po uložení platby – ak to medzitým odniesli (vydana), lístok je hneď v „✓ Už odnesené“.
 // staff: true len kvôli zariadeniam so starou verziou appky: ich Uzávierka by lístok rátala ako „ešte nezaplatené“ (2× základ %).
 const ticketOf = (o, items, payKey, guest) => ({ no: o.no || 0, ...(o.tableId ? { dest: o.tableId } : {}), tableName: str(o.tableName, 40), waiter: str(o.waiter, 30),
-  note: str(o.note, 120), items, status: o.status === 'hotova' || o.status === 'vydana' ? o.status : 'nova', createdAt: o.createdAt || now(),
+  note: noteCut(str(o.note, 200), 120), items, status: o.status === 'hotova' || o.status === 'vydana' ? o.status : 'nova', createdAt: o.createdAt || now(),
   ...(o.hotovaAt ? { hotovaAt: o.hotovaAt } : {}), ...(o.status === 'vydana' ? { vydanaAt: o.vydanaAt || now() } : {}),
   ...(o.dueAt ? { dueAt: o.dueAt } : {}), ...(o.novaAt ? { novaAt: o.novaAt } : {}), staff: true, part: true, ...(guest ? { guest: str(guest, 40) } : {}), paidIn: payKey });
 const PN_ID = '_zaplatene', PN_NAME = '💶 Zaplatené hneď';   // dlaždica na Stoloch (nie je to stôl, len obrazovka na objednanie)
@@ -2281,7 +2309,7 @@ function navKeepY(y) { requestAnimationFrame(() => { void document.documentEleme
 // (2026-11-26) aj otvorený výber času (tp) – systémové Späť ho zavrie aj na hlavnej obrazovke (Atrakcie, Uzávierka), nie odíde z Objednávok
 // (2026-12-03c) aj veľký prehľad platby (paidViewId – Uzávierka, História): Späť ho najprv zavrie (predtým v Uzávierke odišlo z Objednávok
 // a v reťazi Výplaty ↔ Uzávierka ostal visieť nad iným dňom)
-const inSubView = () => !!(tp || paidViewId || showBoard || moveOrderId || tblModal || (role === 'casnik' && (tableId || showHist || showQueue || showQuickCash)) || (role === 'atrakcie' && showQueueHist)
+const inSubView = () => !!(tp || itemOptionsFor || paidViewId || showBoard || moveOrderId || tblModal || (role === 'casnik' && (tableId || showHist || showQueue || showQuickCash)) || (role === 'atrakcie' && showQueueHist)
   || ((role === 'vyplaty' || role === 'uzavierka') && vyNav.length));   // 💰 (2026-12-03b) Výplaty ↔ Uzávierka (zásobník krokov)
 function navBackStep() {
   if (paidViewId) { paidViewId = null; return scrollY; }   // veľký prehľad platby je navrchu – stránka pod ním ostane, kde bola
@@ -2327,6 +2355,13 @@ window.addEventListener('popstate', () => {
   // sumu vo formulári „Ukončiť“ (tpClose sám zosynchronizuje strážny záznam)
   // (2026-12-03d) ožila po zrušenom odchode → na obrazovke je „⏳ Otváram…“, prekresliť treba
   if (tp) { const y0 = scrollY; tpClose(); if (revived) render(); navKeepY(y0); return; }
+  // (2026-12-04b, kontrola) okienko možností / malé okno (poznámka, Koľko kusov?…): Späť zavrie len to okno, stôl pod ním ostane –
+  // predtým zavrelo stôl a ťuknutie na Pridať potom položku stratilo
+  const qm = $('#quickModal');
+  if (itemOptionsFor || (qm && !qm.classList.contains('hide'))) {
+    const y0 = scrollY; if (itemOptionsFor) closeItemOptions(); else closeQuickModal();
+    if (revived) render(); syncNavHistory(); navKeepY(y0); return;
+  }
   const y = navBackStep();          // (2026-12-03b) 💰 Späť do Výplat / zatvorenie prehľadu platby: posun, kde bol (inak navrch)
   render(); scrollTo(0, typeof y === 'number' ? y : 0);   // render() podľa potreby pridá nový strážny záznam
   if (typeof y === 'number') navKeepY(y);
@@ -2974,13 +3009,19 @@ const queueBtns = (q, sm) => `${q.pre ? `<button class="btn" style="width:auto;p
 const isLaserQ = q => !!(q && q.tableId && String(q.note || '').startsWith('🎯'));   // stôl k laser game z Rezervácií
 // (2026-11-02) čo by nová rezervácia vytlačila: stôl – predbežná do 2 hodín pred / po (rezervácia stola nemá dĺžku);
 // atrakcia – predbežná toho typu do 60 min, keď by nebola voľná žiadna atrakcia typu. Rovnako kontrolujú Rezervácie (tblPreHit, attrPreHit).
-const queuePreHit = rec => {
+// (2026-12-04c) stôl: KAŽDÁ iná rezervácia toho stola do 2 hodín pred / po, nielen predbežná – majiteľ: „keď rezervuješ nejaký stolík
+// a už je rezervovaný pre niekoho iného, tak to nepustí … lebo potom budú nastávať chyby“. Atrakcia s pripísaným stolom (type) stôl
+// nedrží, poradovník „teraz“ (bez času) sa nekontroluje. own = id záznamov, ktoré sa nebijú samy so sebou (↺ Vrátiť skupiny stolov).
+const queuePreHit = (rec, own) => {
   if (rec.type) {
     const near = S.queue.filter(q => q.type === rec.type && q.reserveAt && Math.abs(q.reserveAt - rec.reserveAt) < 3600e3), pre = near.find(q => q.pre);
     return pre && near.length + 1 > (S.attractions.filter(a => (a.type || 'Ostatné') === rec.type).length || 1) ? pre : null;
   }
-  return rec.tableId ? S.queue.find(q => q.pre && q.tableId === rec.tableId && !q.type && q.reserveAt && Math.abs(q.reserveAt - rec.reserveAt) < 2 * 3600e3) || null : null;
+  return rec.tableId ? S.queue.find(q => q.tableId === rec.tableId && !q.type && q.reserveAt && Math.abs(q.reserveAt - rec.reserveAt) < 2 * 3600e3 && !(own || []).includes(q.id)) || null : null;
 };
+// stôl medzitým zmazaný v Nastaveniach → hláška bez prázdneho názvu („Stôl  je o …“)
+const queueTblMsg = q => { const tn = (S.tables.find(t => t.id === q.tableId) || {}).name;
+  return `${tn ? 'Stôl ' + tn : 'Stôl (už zmazaný v Nastaveniach)'} je o ${fmtQTime(q.reserveAt)} ${q.pre ? 'predbežne ' : ''}rezervovaný pre ${q.name}`; };
 async function queueAgreed(id) {
   const q = S.queue.find(x => x.id === id); if (!q) return;
   try { await call('PUT', '/api/queue/' + id + '/agreed'); } catch (e) { return; }
@@ -3081,8 +3122,6 @@ async function restoreQueue(logId) {
   if (L.action === 'served' && rec.join && rec.grp) S.queueLog.filter(x => x.id !== logId && !x.restoredAt && x.action === 'served' && x.q && typeof x.q === 'object' && x.q.grp === rec.grp
     && x.qid && x.qid !== qid && !S.queue.some(y => y.id === x.qid) && Math.abs((x.endedAt || 0) - (L.endedAt || 0)) < 10 * 60e3)
     .sort((a, b) => b.endedAt - a.endedAt).forEach(x => { if (!more.some(m => m.qid === x.qid)) more.push(x); });
-  const tNames = more.map(x => (S.tables.find(t => t.id === x.q.tableId) || {}).name).filter(Boolean);
-  if (!confirm(`Vrátiť "${L.name}" späť medzi rezervácie?${more.length ? `\n\nVrátia sa aj spojené stoly${tNames.length ? ` (${tNames.join(', ')})` : ''}.` : ''}`)) return;
   const recs = [{ id: qid, r: rec }, ...more.map(x => ({ id: x.qid, r: { ...x.q } }))];
   // (2026-11-05) stôl sa vracia k aktuálnemu menu, času a počtu skupiny: skupinu mohli medzitým upraviť
   const sibs = rec.grp ? S.queue.filter(x => x.grp === rec.grp && !recs.some(y => y.id === x.id)) : [];
@@ -3091,8 +3130,39 @@ async function restoreQueue(logId) {
     // počet osôb (people) len na jednom stole skupiny, inak pg
     recs.forEach(({ r }, i) => { if (i === 0 && !sibs.some(x => x.people) && r.pg) r.people = r.pg; else delete r.people; });
   }
+  // 📌 (2026-12-04c) stôl medzitým rezervoval niekto iný (do 2 h pred / po) → nevráti sa, inak by mal stôl dve rezervácie naraz.
+  // Ostatné stoly skupiny (sibs) sú na iných stoloch, s vracaným stolom sa nebijú. (kontrola 3) Stôl, na ktorom TÁ ISTÁ skupina už je
+  // (stôl do skupiny medzitým znova pridali), sa vynechá a ostatné stoly skupiny sa vrátia; vynechá sa aj záznam, ktorý už je späť.
+  // Rezervácia už je späť (vrátil ju iný riadok histórie, napr. ✓ Prišli ťukli na dvoch zariadeniach) → „Netreba vracať“: pri stole
+  // by inak hlásilo „Nedá sa vrátiť“, pri poradovníku a atrakcii by vznikla druhá rovnaká. Nič na vrátenie = „Netreba vracať“
+  const own = recs.map(x => x.id), backMsg = `Netreba vracať – „${L.name}“ už je späť v rezerváciách`;
+  const dupOf = r => rec.grp && r.tableId && !r.type ? S.queue.find(q => q.grp === rec.grp && q.tableId === r.tableId && !own.includes(q.id)) || null : null;
+  // (kontrola 4) vlastný záznam riadku už je späť (recs[0] má vtedy nový kľúč) → vynechá sa a ostatné spojené stoly sa vrátia;
+  // „už je späť“ len keď nezostane nič
+  const plan = () => {
+    const back = !!(L.qid && S.queue.some(x => x.id === L.qid));
+    const w = recs.filter((x, i) => !(i === 0 && back) && !S.queue.some(q => q.id === x.id) && !dupOf(x.r));
+    if (!w.length) { const d = back ? null : recs.map(x => dupOf(x.r)).find(Boolean); return { msg: d ? `Netreba vracať – ${queueTblMsg(d)} (tá istá skupina)` : backMsg }; }
+    const hit = w.map(({ r }) => r.tableId && !r.type && r.reserveAt ? queuePreHit(r, own) : null).find(Boolean);
+    return hit ? { msg: `Nedá sa vrátiť – ${queueTblMsg(hit)}. Zapíš ju nanovo na iný stôl alebo čas.` } : { w };
+  };
+  const p1 = plan();
+  if (p1.msg) return toast(p1.msg, 5000);
+  const tn = x => (S.tables.find(t => t.id === x.r.tableId) || {}).name, others = p1.w.filter(x => x !== recs[0]);
+  const tNames = others.map(tn).filter(Boolean), sNames = recs.filter(x => !p1.w.includes(x)).map(tn).filter(Boolean);
+  if (!confirm(`Vrátiť "${L.name}" späť medzi rezervácie?${others.length ? `\n\nVrátia sa aj spojené stoly${tNames.length ? ` (${tNames.join(', ')})` : ''}.` : ''}${sNames.length ? `\n\nUž v rezervácii (nevracia sa znova): ${sNames.join(', ')}.` : ''}`)) return;
+  // po OK ešte raz nad čerstvými dátami (ako askPaidTicket): kým bola otázka otvorená, mohol stôl rezervovať niekto iný
+  // alebo rezerváciu vrátil iný čašník – zmeny, ktoré prišli počas otázky, sa spracujú až po nej
+  await new Promise(r => setTimeout(r, 0));
+  const L2 = S.queueLog.find(x => x.id === logId);
+  if (!L2 || L2.restoredAt) return toast(`Rezerváciu „${L.name}“ už medzitým vrátil niekto iný`);
+  const p2 = plan();
+  if (p2.msg) return toast(p2.msg, 5000);
+  // (kontrola 5) zapíše sa len to, čo otázka ohlásila: stôl „Už v rezervácii“, ktorý počas otázky kolega zrušil / ✓ Prišli (alebo
+  // vlastný záznam riadku, ktorý medzitým zmizol), by sa inak vrátil bez opýtania → zastaviť; nové ťuknutie sa opýta podľa nového stavu
+  if (p2.w.some(x => !p1.w.includes(x))) return toast(`Kým bola otázka otvorená, rezervácia „${L.name}“ sa zmenila – ťukni ↺ Vrátiť znova`, 5000);
   const u = {}, t0 = now();
-  recs.forEach(({ id, r }) => { u['queue/' + id] = r; });
+  p2.w.forEach(({ id, r }) => { u['queue/' + id] = r; });
   [logId, ...more.map(x => x.id)].forEach(id => { u['queueLog/' + id + '/restoredAt'] = t0; });
   try { await db.ref().update(u); }
   catch (e) { return toast('Nepodarilo sa vrátiť, skús znova'); }
@@ -3576,10 +3646,14 @@ function renderTable() {
   // so všetkými položkami spolu, zoradenými pod sebou.
   const acctAgg = {};
   os.forEach(o => o.items.forEach(i => {
-    const k = i.name + '|' + i.price;
-    if (!acctAgg[k]) acctAgg[k] = { name: i.name, price: i.price, qty: 0 };
+    // orig = cena pred zľavou (zamestnanecký účet, ručná zľava) – „+1“ pri vlastnej sume (biliard) zľavu nedá 2×
+    // (2026-12-04c, kontrola 3) aj orig v kľúči: rovnaká zľavnená suma z inej pôvodnej (8 € −10 % a 7,20 € bez zľavy) = iný riadok,
+    // inak by „+1“ zlúčeného riadka vzalo pôvodnú cenu prvej položky
+    const orig = i.origPrice != null ? i.origPrice : i.price, k = i.name + '|' + i.price + '|' + orig;
+    if (!acctAgg[k]) acctAgg[k] = { name: i.name, price: i.price, orig, qty: 0 };
     acctAgg[k].qty += i.qty;
   }));
+  // názov ide do onclick +1 / ✕ cez JSON.stringify + esc (2026-12-04c, kontrola 3) – apostrof (Jack Daniel's) by inak tlačidlá rozbil
   const acctRows = Object.values(acctAgg).sort((a, b) => a.name.localeCompare(b.name, 'sk'));
   const acctTotal = sumOrders(os);
   const pending = os.filter(o => o.status !== 'vydana');
@@ -3589,10 +3663,10 @@ function renderTable() {
     </button>
     ${acctOpen ? `<div style="padding:0 14px 14px">
       <div class="cart-list">${acctRows.map(r => `
-        <div class="line"><div class="n">${esc(r.name)}<small>${eur(r.price)} / ks</small></div><b>${r.qty}×</b>&nbsp;&nbsp;<span>${eur(r.price * r.qty)}</span>
+        <div class="line"><div class="n">${esc(r.name)}<small>${eur(r.price)} / ks${acctRows.some(x => x !== r && x.name === r.name && x.price === r.price) ? ` · pôv. ${eur(r.orig)}` : ''}</small></div><b>${r.qty}×</b>&nbsp;&nbsp;<span>${eur(r.price * r.qty)}</span>
           ${r.name === LG_NAME ? `<button class="btn" style="width:auto;padding:6px 10px;font-size:13px" title="Rozdeliť na dospelých / študentov / deti" onclick="openLaserSplit()">🎯 Rozdeliť</button>`
-          : `<button class="btn ok" style="width:auto;padding:6px 10px;font-size:15px" title="Ešte 1 to isté (pridá do košíka)" onclick="acctPlusOne('${esc(r.name).replace(/'/g, "\\'")}',${r.price})">+1</button>`}
-          <button class="del" style="width:auto;padding:6px 8px;font-size:13px" title="Odstrániť z účtu" onclick="removeAcctItem('${esc(r.name).replace(/'/g, "\\'")}',${r.price},${r.qty})">✕</button></div>`).join('')}</div>
+          : `<button class="btn ok" style="width:auto;padding:6px 10px;font-size:15px" title="Ešte 1 to isté (pridá do košíka)" onclick="acctPlusOne(${esc(JSON.stringify(r.name))},${r.price},${r.orig})">+1</button>`}
+          <button class="del" style="width:auto;padding:6px 8px;font-size:13px" title="Odstrániť z účtu" onclick="removeAcctItem(${esc(JSON.stringify(r.name))},${r.price},${r.qty},${r.orig})">✕</button></div>`).join('')}</div>
       ${pending.length ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">${pending.map(o => `
         <div class="row" style="justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:6px">
           <span class="pill p-${o.status}">#${o.no} · ${STAV[o.status]}</span>
@@ -3766,6 +3840,10 @@ function applyVoiceOrder(text) {
     if (match) {
       // položky s vlastnou sumou (napr. biliard) sa hlasom nedajú pridať - suma sa musí zadať ručne cez dlaždicu
       if (match.customPrice) { unmatched.push(`${match.name} (má vlastnú sumu, pridaj ručne)`); return; }
+      // (2026-12-04b) povinná otázka (napr. vodka: Klasik / Dvojitá) sa hlasom nevyberie – položka sa pridá len ťuknutím
+      const need = itemQs(match).filter(optReq);
+      // (kontrola) aj s nadiktovaným počtom – inak by si ho čašník musel pamätať
+      if (need.length) { unmatched.push(`${qty}× ${match.name} (vyber ${need.map(g => g.name).join(', ')} – pridaj ťuknutím)`); return; }
       const c = cart.find(x => x.menuId === match.id && !x.note && x.price == null);
       c ? c.qty += qty : cart.push({ menuId: match.id, qty, note: '' });
       added.push(`${qty}× ${match.name}`);
@@ -3810,6 +3888,13 @@ function renderFavs() {
 // Rozparsuje nastavenie "možností pri pridaní" (napr. sóda/ľad/príchuť) z jednoduchého textového formátu:
 // jedna skupina na riadok, "Názov skupiny: možnosť1, možnosť2, možnosť3".
 // (2026-11-24) „Názov+: …“ (plus na konci názvu) = dá sa vybrať viac možností naraz (napr. šľahačka aj jahody).
+// (2026-12-04b) „Názov!: …“ (výkričník na konci názvu, req) = POVINNÁ otázka: čašník musí vybrať jednu možnosť, „Bez výberu“ sa
+// neponúkne – majiteľ pri vodke (Klasik / Dvojitá / Trojitá): „ja by som to tam nechcel bez výberu … nech tam máš možnosť následne
+// dať, že bez výberu alebo nie“. V Nastaveniach pri otázke zaškrtávatko „ponúknuť aj Bez výberu“ (odškrtnuté = „!“). Otázka bez
+// značky ostáva ako doteraz („Bez výberu“ je): v ostrých dátach sú otázky, kde nič nevybraté = bežný kus (Pepsi „Aká: Nechladená“,
+// Red Bull „Aký: Nechladený“, čokoláda „Posýpka: …“) – kontrola 4. 12. Nová otázka z editora vznikne povinná (majiteľ: „skôr nech
+// tam vôbec není“). Pri „viac naraz“ a pri otázke s jedinou možnosťou sa nepoužije. Obe značky v ľubovoľnom poradí („Názov!+“ aj
+// „Názov+!“); otáznik v názve nič neznamená (v ostrých dátach je „Aká?“). Staršia verzia appky ukáže „!“ v názve a „Bez výberu“ všade.
 function parseOpts(raw) {
   return parseOptsEdit(raw).filter(g => g.name && g.choices.length);
 }
@@ -3817,10 +3902,10 @@ function parseOpts(raw) {
 function parseOptsEdit(raw) {
   return String(raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(line => {
     const idx = line.indexOf(':');
-    let name = (idx === -1 ? line : line.slice(0, idx)).trim();
-    const multi = name.endsWith('+'); if (multi) name = name.slice(0, -1).trim();
+    let name = (idx === -1 ? line : line.slice(0, idx)).trim(), multi = false, req = false;
+    while (/[+!]$/.test(name)) { if (name.endsWith('+')) multi = true; else req = true; name = name.slice(0, -1).trim(); }
     const choices = idx === -1 ? [] : line.slice(idx + 1).split(',').map(s => s.trim()).filter(Boolean);
-    return { name, multi, choices };
+    return { name, multi, req, choices };
   });
 }
 // (2026-11-24) „×2“ na konci možnosti (napr. „2 dl ×2“, „Dvojitá ×2“; z Excelu ide aj „x2“) = 1 pohár sa zaráta ako 2 kusy
@@ -3832,10 +3917,16 @@ function optChoice(c) {
 }
 // koľko pohárov/porcií je v riadku objednávky (pri ×2 je qty v kusoch položky, napr. 2 dl = 2 ks)
 const glassQty = i => (i && i.mult > 1 && i.qty % i.mult === 0) ? i.qty / i.mult : (i ? i.qty : 0);
-const optQClean = s => String(s || '').replace(/[:\r\n]/g, ' ').replace(/\+\s*$/, '').replace(/\s+/g, ' ').trim().slice(0, 30);
-const optChClean = s => String(s || '').replace(/[,\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+// (2026-12-04b) názov otázky nekončí „+“ ani „!“ (sú to značky „viac naraz“ a „povinná“ – zapínajú sa zaškrtnutím), ani po skrátení na 30 znakov
+const optQClean = s => String(s || '').replace(/[:\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30).replace(/[\s+!]+$/, '');
+// (2026-12-04b, kontrola) dlhá možnosť sa skráti na 40 znakov tak, aby ostal násobok „×2“ – inak sa dvojitá účtovala ako 1 kus
+const optChClean = s => { const t = String(s || '').replace(/[,\r\n]/g, ' ').replace(/\s+/g, ' ').trim(), m = t.length > 40 && OPT_MULT_RE.exec(t);
+  if (!m) return t.slice(0, 40);
+  const suf = ' ×' + m[1]; return t.slice(0, m.index).trim().slice(0, 40 - suf.length).trim() + suf; };
+// (2026-12-04b) povinná otázka má názov najviac 29 znakov: staršia verzia appky (do obnovenia) berie „!“ ako časť názvu a pri úprave
+// inej otázky skracuje názvy na 30 znakov – „!“ by odrezala a otázka by prestala byť povinná
 function serializeOpts(qs) {
-  return qs.map(q => `${optQClean(q.name) || 'Výber'}${q.multi ? '+' : ''}: ${q.choices.map(optChClean).filter(Boolean).join(', ')}`).join('\n');
+  return qs.map(q => `${(q.req ? optQClean(optQClean(q.name).slice(0, 29)) : optQClean(q.name)) || 'Výber'}${q.req ? '!' : ''}${q.multi ? '+' : ''}: ${q.choices.map(optChClean).filter(Boolean).join(', ')}`).join('\n');
 }
 // 🧩 spoločné možnosti (access.optSets) + priradené k položke (menu.sets) + vlastné len pre položku (menu.opts)
 const optSets = () => ((S.access && S.access.optSets) || []).filter(x => x && x.id);
@@ -3858,25 +3949,40 @@ function lastTableOrder() {
 function repeatLastOrder() {
   const o = lastTableOrder();
   if (!o) return toast('Tento stôl ešte nemal žiadnu objednávku');
-  let added = 0, skipped = false;
+  let added = 0, skipped = false; const again = [];   // again = [{ id, name, n }] – položky s nevybratou povinnou otázkou (n = poháre)
   o.items.forEach(it => {
     // položky bez menuId (napr. účet z ukončenej atrakcie) alebo medzičasom zmazané z cenníka sa do
     // košíka takto pridať nedajú - košík je vždy viazaný na konkrétnu cenníkovú položku.
     const mi = it.menuId ? S.menu.find(m => m.id === it.menuId) : null;
     if (!mi) { skipped = true; return; }
-    // iná cena než je teraz v cenníku = vtedy to bola vlastná/zľavnená suma (napr. biliard) - zachová sa aj teraz
-    const customPrice = Math.abs(it.price - mi.price) > 0.004 ? it.price : null;
+    // iná cena než je teraz v cenníku = vtedy to bola vlastná suma (napr. biliard) - zachová sa aj teraz
+    // (2026-12-04b, kontrola) len pri položke s vlastnou sumou – účet aj tak berie cenu z cenníka (buildOrderItems), takže zľavnená
+    // cena v košíku len klamala (košík 7,20 €, na účet 9,00 €; pri ×N aj bez násobku)
+    // (2026-12-04c, kontrola) vlastná suma PRED zľavou (origPrice) – na zamestnaneckom účte je v objednávke už zľavnená a zľava by sa dala 2×
+    const base = it.origPrice != null ? it.origPrice : it.price;
+    const customPrice = mi.customPrice && Math.abs(base - mi.price) > 0.004 ? base : null;
     // 🎯 nerozdelený laser game sa zopakuje znova ako „rozdelím pri platení“
     if (it.lg) { cart.push({ menuId: it.menuId, qty: it.qty, note: it.note || '', lg: { p: it.lg.p, g: it.lg.g } }); added += it.qty; return; }
     // (2026-11-24) ×2 (2 dl, dvojitá): v objednávke sú kusy, do košíka idú znova poháre s násobkom
     const mu = (it.mult > 1 && it.qty % it.mult === 0) ? it.mult : 1, q = it.qty / mu;
+    // (2026-12-04b) povinná otázka v starej objednávke nevybratá (napr. Absolut bez veľkosti spred jej zapnutia) → nezopakuje sa, vyberie sa ťuknutím
+    const parts = String(it.note || '').split(' · ');
+    if (itemQs(mi).filter(optReq).some(g => !g.choices.some(c => parts.includes(optChoice(c).label)))) {
+      const a = again.find(x => x.id === mi.id); if (a) a.n += q; else again.push({ id: mi.id, name: mi.name, n: q }); return;
+    }
     const c = cart.find(x => !x.lg && x.menuId === it.menuId && (x.note || '') === (it.note || '') && (x.price ?? null) === customPrice && (x.mult || 1) === mu);
     if (c) c.qty += q; else cart.push({ menuId: it.menuId, qty: q, note: it.note || '', ...(customPrice != null ? { price: customPrice } : {}), ...(mu > 1 ? { mult: mu } : {}) });
     added += q;
   });
-  if (!added) return toast('Položky z poslednej objednávky už nie sú v cenníku');
-  toast(`Pridané ${added}× z objednávky #${o.no}${skipped ? ' (časť sa nedala doplniť)' : ''} ✓`);
-  renderItems(); renderFavs(); renderCart();
+  if (!added && !again.length) return toast('Položky z poslednej objednávky už nie sú v cenníku');
+  if (added) { renderItems(); renderFavs(); renderCart(); }
+  const done = added ? `Pridané ${added}× z objednávky #${o.no}${skipped ? ' (časť sa nedala doplniť)' : ''}` : '';
+  if (!again.length) return toast(done + ' ✓');
+  // (2026-12-04b, kontrola) vynechané sa nesmú prehliadnuť (kolo by išlo na bar bez vodiek): hláška s počtom ostane dlhšie, bez „✓“,
+  // a hneď sa otvorí okienko prvej vynechanej položky s pripomienkou, koľko ich bolo
+  const need = again.map(a => `${a.n}× ${a.name}`).join(', '), a0 = again[0], m0 = S.menu.find(x => x.id === a0.id);
+  toast(`${done ? done + ' · ' : ''}⚠ Treba vybrať: ${need}`, 6000);
+  openItemOptions(a0.id, `🔁 Z objednávky #${o.no}: ${a0.n}× ${a0.name} – vyber ${itemQs(m0).filter(optReq).map(g => g.name).join(', ')}${again.length > 1 ? ` · potom ešte ${again.slice(1).map(a => `${a.n}× ${a.name}`).join(', ')}` : ''}`);
 }
 function addItem(id) {
   const mi = S.menu.find(x => x.id === id);
@@ -3923,14 +4029,33 @@ function optCountGi(groups) {
 const optVarKey = s => s.note + '|' + s.mult;
 function optVarAdd(sel, d) {
   const v = itemOptionsVars.find(x => optVarKey(x) === optVarKey(sel));
-  if (v) v.n = Math.max(0, Math.min(99, v.n + d)); else if (d > 0) itemOptionsVars.push({ note: sel.note, mult: sel.mult, n: Math.min(99, d) });
+  if (v) v.n = Math.max(0, Math.min(99, v.n + d)); else if (d > 0) itemOptionsVars.push({ note: sel.note, mult: sel.mult, n: Math.min(99, d), ...(Array.isArray(sel.src) ? { src: sel.src } : {}) });
   itemOptionsVars = itemOptionsVars.filter(x => x.n > 0);
 }
 const optAnyPicked = () => Object.values(itemOptionsPicks).some(p => Array.isArray(p) ? p.length : p != null);
+// (2026-12-04b) povinná otázka (čašník musí vybrať jednu možnosť): majiteľ pri nej odškrtol „Bez výberu“ (req, „Názov!:“); nie pri
+// „viac naraz“ a nie pri otázke s jedinou možnosťou (napr. „Aká: Nechladená“ – nevybraté = bežná, povinná by nemala zmysel)
+const optReq = g => !!g && !!g.req && !gMulti(g) && g.choices.length > 1;
+let itemOptionsWarn = [];   // otázky, ktoré pri poslednom pokuse ostali nevybraté – v okienku sa zvýraznia
+// povinné otázky, ktoré v picks nie sú vybraté (skip = počítaná otázka pri ťuknutí – tá sa vyberá samotným ťuknutím)
+const optMissing = (groups, picks, skip) => groups.map((g, gi) => gi !== skip && optReq(g) && !(picks[gi] != null && g.choices[picks[gi]] != null) ? gi : -1).filter(gi => gi >= 0);
+// nič sa nepridá – hláška, čo treba vybrať, a zvýraznenie tých otázok
+function optNeed(mi, gis, pre) {
+  const groups = itemQs(mi), g = groups[gis[0]];
+  itemOptionsWarn = gis;
+  toast(gis.length > 1 ? `${pre}: ${gis.map(gi => groups[gi].name).join(', ')}`
+    : `${pre} ${g.name}: ${g.choices.slice(0, 4).map(c => optChoice(c).label).join(' / ')}${g.choices.length > 4 ? ' / …' : ''}`);
+  renderItemOptions();
+}
 function setItemOptionsQty(d) { itemOptionsQty = Math.max(1, Math.min(999, itemOptionsQty + d)); renderItemOptions(); }
 // ťuknutie na možnosť v počítanej otázke (ci = -1 → „bez výberu“) = +1 kus s tým, čo je vybrané v ostatných otázkach
 function tapOptCount(ci) {
-  const mi = S.menu.find(x => x.id === itemOptionsFor), cgi = optCountGi(itemQs(mi)); if (!mi || cgi < 0) return;
+  const mi = S.menu.find(x => x.id === itemOptionsFor), groups = itemQs(mi), cgi = optCountGi(groups); if (!mi || cgi < 0) return;
+  // (2026-12-04b) „Bez výberu“ pri tejto otázke nie je (tlačidlo sa ani neukáže); staré tlačidlo (vedúci otázku práve zmenil) = hláška
+  if (ci < 0 && optReq(groups[cgi])) return optNeed(mi, [cgi], 'Vyber');
+  const miss = optMissing(groups, itemOptionsPicks, cgi);   // (2026-12-04b) najprv povinné otázky hore (napr. Biele / Červené)
+  if (miss.length) return optNeed(mi, miss, 'Najprv vyber');
+  itemOptionsWarn = [];
   optVarAdd(itemOptionsSel(mi, { ...itemOptionsPicks, [cgi]: ci < 0 ? undefined : ci }), 1);
   renderItemOptions();
 }
@@ -3938,18 +4063,55 @@ function stepOptVar(vi, d) { const v = itemOptionsVars[vi]; if (!v) return; optV
 // bez počítanej otázky (napr. limonáda): aktuálny výber × počet sa odloží a vyberá sa ďalší variant
 function saveOptVariant() {
   const mi = S.menu.find(x => x.id === itemOptionsFor); if (!mi) return;
+  const miss = optMissing(itemQs(mi), itemOptionsPicks, -1);   // (2026-12-04b) odloží sa len úplný výber
+  if (miss.length) return optNeed(mi, miss, 'Vyber');
   optVarAdd(itemOptionsSel(mi), itemOptionsQty || 1);
-  itemOptionsPicks = {}; itemOptionsQty = 1;
+  itemOptionsPicks = {}; itemOptionsQty = 1; itemOptionsWarn = [];
   renderItemOptions();
 }
-function openItemOptions(id) {
-  itemOptionsFor = id; itemOptionsPicks = {}; itemOptionsQty = 1; itemOptionsVars = [];
+// hint = pripomienka navrchu okienka (🔁 Zopakovať: koľko kusov z minulého kola treba vybrať)
+// (2026-12-04b, kontrola) okienko si pamätá stôl (itemOptionsTable): ak sa pod ním stôl zavrel (odoslanie dobehlo, iný stôl), Pridať
+// položky nepridá do cudzieho / žiadneho košíka – predtým sa vodka po ťuknutí na Pridať stratila
+function openItemOptions(id, hint = '') {
+  itemOptionsFor = id; itemOptionsPicks = {}; itemOptionsQty = 1; itemOptionsVars = []; itemOptionsWarn = [];
+  itemOptionsHint = hint; itemOptionsTable = tableId;
   renderItemOptions();
   $('#itemOptionsModal').classList.remove('hide');
+  syncNavHistory();   // systémové Späť zavrie najprv okienko (inSubView)
 }
 function closeItemOptions() {
-  itemOptionsFor = null;
+  itemOptionsFor = null; itemOptionsHint = '';
   $('#itemOptionsModal').classList.add('hide');
+  syncNavHistory();
+}
+// (2026-12-04b, kontrola) vedúci zmenil možnosti položky, kým má čašník okienko otvorené (napr. odškrtol „Bez výberu“) → okienko sa
+// prekreslí podľa nových otázok. Volá sa po živej zmene dát.
+// (2026-12-04c, kontrola) zahodí sa len výber hore (picks – podľa poradia otázok a možností, to už nemusí sedieť); naťukané varianty
+// (poznámka + ×N) ostanú, ak majú všetky nové povinné otázky – napr. pri premenovaní kategórie otázky sady na chvíľu zmiznú a vrátia
+// sa (zápisy idú po sebe); počet kusov ostane. Hláška len vtedy, keď sa naozaj niečo zahodilo.
+function optLiveCheck() {
+  if (!itemOptionsFor) return;
+  const mi = S.menu.find(x => x.id === itemOptionsFor);
+  if (!mi) { closeItemOptions(); return toast('Položka medzitým zmizla z cenníka'); }
+  const groups = itemQs(mi);
+  if (JSON.stringify(groups) === itemOptionsSig) return;
+  // (2026-12-04c, kontrola 3) násobok variantu podľa NOVÝCH otázok: vedúci zmenil ×N (Dvojitá → Dvojitá ×2) → variant so starým ×N by
+  // sa naúčtoval zle → zahodí sa s hláškou. (kontrola 4) Variant si pamätá, z ktorej otázky je ktorá časť (src z itemOptionsSel: [otázka,
+  // možnosť]) – rovnaká možnosť v dvoch otázkach (Sóda „2 dl“ a Koľko „2 dl ×2“) sa podľa samotnej poznámky pomýlila (zbytočne zahodila
+  // alebo nechala starý ×N). null = otázka / možnosť chýba (pri premenovaní kategórie otázky sady na chvíľu zmiznú) → variant ostane
+  const srcOpt = ([q, l]) => groups.filter(g => g.name === q).map(g => g.choices.map(optChoice).find(x => x.label === l)).find(Boolean) || null;
+  const multNow = v => { if (!Array.isArray(v.src)) return null; let m = 1;
+    for (const p of v.src) { const o = srcOpt(p); if (!o) return null; m *= o.mult; }
+    return Math.min(10, m); };
+  // povinná otázka musí mať v variante možnosť práve z nej (nie rovnako nazvanú z inej otázky)
+  const has = (v, g) => Array.isArray(v.src) ? v.src.some(([q, l]) => q === g.name && g.choices.some(c => optChoice(c).label === l))
+    : g.choices.some(c => String(v.note || '').split(' · ').includes(optChoice(c).label));
+  const req = groups.filter(optReq), fits = v => { const m = multNow(v);
+    return req.every(g => has(v, g)) && (m === null || m === (v.mult || 1)); };
+  const lost = optAnyPicked() || itemOptionsVars.some(v => !fits(v));
+  itemOptionsPicks = {}; itemOptionsVars = itemOptionsVars.filter(fits); itemOptionsWarn = [];
+  renderItemOptions();
+  if (lost) toast('Možnosti sa medzitým zmenili – vyber znova');
 }
 // ---------- pracovný deň (zápis tržby cez polnoc pod predošlý deň) - dostupné komukoľvek prihlásenému ----------
 function openBizDayModal() {
@@ -3981,17 +4143,21 @@ function pickItemOption(gi, ci) {
   if (gi === optCountGi(groups)) return tapOptCount(ci);
   if (gMulti(g)) { const a = Array.isArray(itemOptionsPicks[gi]) ? itemOptionsPicks[gi] : []; itemOptionsPicks[gi] = a.includes(ci) ? a.filter(x => x !== ci) : [...a, ci]; }
   else itemOptionsPicks[gi] = (itemOptionsPicks[gi] === ci) ? undefined : ci;
+  itemOptionsWarn = itemOptionsWarn.filter(x => x !== gi);   // (2026-12-04b) vybraté → už nie je zvýraznená
   renderItemOptions();
 }
 function renderItemOptions() {
   const mi = S.menu.find(x => x.id === itemOptionsFor); if (!mi) return closeItemOptions();
   const groups = itemQs(mi), cgi = optCountGi(groups), vars = itemOptionsVars;
+  itemOptionsSig = JSON.stringify(groups);   // optLiveCheck: zmenili sa otázky, kým je okienko otvorené?
   $('#itemOptionsTitle').textContent = mi.name;
   const multTag = o => o.mult > 1 ? ` <small style="opacity:.75">×${o.mult}</small>` : '';
   const badge = n => n ? ` <b style="margin-left:4px;padding:0 6px;border-radius:99px;background:var(--bg);color:var(--ink)">${n}</b>` : '';
+  // (2026-12-04b) otázka, ktorú treba ešte vybrať (po ťuknutí na Pridať / možnosť bez nej) = červený nadpis
+  const warn = gi => itemOptionsWarn.includes(gi) ? ';color:var(--warn);font-weight:700' : '', warnTag = gi => itemOptionsWarn.includes(gi) ? ' ← vyber' : '';
   // obyčajná otázka – ťuknutie vyberie / zruší výber (pri „viac naraz“ ✓ pri každej vybranej)
   const groupHtml = (g, gi, top) => `
-    <label class="muted" style="font-size:13px;display:block;margin-top:${top ? 0 : 10}px">${esc(g.name)}${gMulti(g) ? ' <small>(do 1 kusu aj viac naraz)</small>' : ''}</label>
+    <label class="muted" style="font-size:13px;display:block;margin-top:${top ? 0 : 10}px${warn(gi)}">${esc(g.name)}${gMulti(g) ? ' <small>(do 1 kusu aj viac naraz)</small>' : ''}${warnTag(gi)}</label>
     <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:4px">
       ${g.choices.map((c, ci) => { const o = optChoice(c); return `<button type="button" class="btn ${optPicked(gi, ci) ? '' : 'ghost'}" style="width:auto;padding:8px 12px" onclick="pickItemOption(${gi},${ci})">${gMulti(g) && optPicked(gi, ci) ? '✓ ' : ''}${esc(o.label)}${multTag(o)}</button>`; }).join('')}
     </div>`;
@@ -4003,12 +4169,13 @@ function renderItemOptions() {
     const have = ci => { const k = optVarKey(itemOptionsSel(mi, { ...itemOptionsPicks, [cgi]: ci < 0 ? undefined : ci })); const v = vars.find(x => optVarKey(x) === k); return v ? v.n : 0; };
     const nNone = have(-1);
     html = groups.map((gg, gi) => gi === cgi ? '' : groupHtml(gg, gi, !gi || (cgi === 0 && gi === 1))).join('') + `
-    <label class="muted" style="font-size:13px;display:block;margin-top:${ctx ? 12 : 0}px">${esc(g.name)} <small>– ťukni toľkokrát, koľko kusov${ctx ? ' (najprv vyber hore)' : ' (napr. 2× Dvojitá a 1× Trojitá)'}</small></label>
+    <label class="muted" style="font-size:13px;display:block;margin-top:${ctx ? 12 : 0}px${warn(cgi)}">${esc(g.name)} <small>– ťukni toľkokrát, koľko kusov${ctx ? ' (najprv vyber hore)' : ' (napr. 2× Dvojitá a 1× Trojitá)'}</small>${warnTag(cgi)}</label>
     <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">
-      <button type="button" class="btn ${nNone ? '' : 'ghost'}" style="width:auto;padding:9px 13px;border-style:dashed" onclick="tapOptCount(-1)">Bez výberu${badge(nNone)}</button>
+      ${optReq(g) ? '' : `<button type="button" class="btn ${nNone ? '' : 'ghost'}" style="width:auto;padding:9px 13px;border-style:dashed" onclick="tapOptCount(-1)">Bez výberu${badge(nNone)}</button>`}
       ${g.choices.map((c, ci) => { const o = optChoice(c), n = have(ci); return `<button type="button" class="btn ${n ? '' : 'ghost'}" style="width:auto;padding:9px 13px" onclick="pickItemOption(${cgi},${ci})">${esc(o.label)}${multTag(o)}${badge(n)}</button>`; }).join('')}
     </div>`;
-    if (!vars.length) curN = 1;   // nič nenaťukané → „Pridať“ dá 1 kus s tým, čo je vybrané hore
+    // nič nenaťukané → „Pridať“ dá 1 kus s tým, čo je vybrané hore – (2026-12-04b) len keď otázka má „Bez výberu“, inak hláška „Vyber …“
+    if (!vars.length) curN = 1;
   } else {
     const cur = itemOptionsSel(mi);
     html = groups.map((g, gi) => groupHtml(g, gi, !gi)).join('') + `
@@ -4034,18 +4201,19 @@ function renderItemOptions() {
         <button type="button" class="btn ghost" style="${sq}" onclick="stepOptVar(${vi},1)">+</button></div>`).join('')}
       <div style="margin-top:6px;font-size:14px">Spolu <b>${pcs} ks</b>${units !== pcs ? ` (= ${units}× ${esc(mi.name)})` : ''} · <b>${eur(units * mi.price)}</b>${curN ? ` <span class="muted">+ ${curN} ks z aktuálneho výberu</span>` : ''}</div></div>`;
   }
-  $('#itemOptionsBody').innerHTML = html;
+  $('#itemOptionsBody').innerHTML = (itemOptionsHint ? `<div id="itemOptionsHint" style="margin:0 0 10px;padding:8px 10px;border-radius:10px;background:var(--bg);color:var(--warn);font-weight:700;font-size:14px">${esc(itemOptionsHint)}</div>` : '') + html;
   const total = vars.reduce((s, v) => s + v.n, 0) + curN;
   const ok = $('#itemOptionsOk'); if (ok) ok.textContent = vars.length ? `Pridať do košíka (${total} ks)` : 'Pridať do košíka';
 }
 // vybrané možnosti → poznámka (bez „×2“) a násobok (súčin ×N všetkých vybraných, najviac 10)
+// (2026-12-04c, kontrola 4) src = [otázka, možnosť] pre každú časť poznámky – optLiveCheck podľa neho pozná, z ktorej otázky časť je
 function itemOptionsSel(mi, picks = itemOptionsPicks) {
-  const groups = itemQs(mi); let mult = 1;
-  const pick = c => { const o = optChoice(c); mult *= o.mult; return o.label; };
+  const groups = itemQs(mi), src = []; let mult = 1;
+  const pick = (g, c) => { const o = optChoice(c); mult *= o.mult; src.push([g.name, o.label]); return o.label; };
   const note = groups.map((g, gi) => { const p = picks[gi];
-    if (Array.isArray(p)) return p.slice().sort((a, b) => a - b).map(ci => g.choices[ci]).filter(Boolean).map(pick).join(' · ');
-    return p != null && g.choices[p] ? pick(g.choices[p]) : null; }).filter(Boolean).join(' · ');
-  return { note, mult: Math.min(10, mult) };
+    if (Array.isArray(p)) return p.slice().sort((a, b) => a - b).map(ci => g.choices[ci]).filter(Boolean).map(c => pick(g, c)).join(' · ');
+    return p != null && g.choices[p] ? pick(g, g.choices[p]) : null; }).filter(Boolean).join(' · ');
+  return { note, mult: Math.min(10, mult), src };
 }
 // pridá riadok do košíka (rovnaká položka + výber + násobok sa zlúči s existujúcim riadkom)
 function addOptLine(mi, note, mult, n) {
@@ -4054,20 +4222,30 @@ function addOptLine(mi, note, mult, n) {
 }
 function confirmItemOptions() {
   const mi = S.menu.find(x => x.id === itemOptionsFor); if (!mi) return;
-  const cgi = optCountGi(itemQs(mi));
+  // (2026-12-04b, kontrola) stôl sa pod okienkom zavrel / zmenil → nič nepridať (košík patrí inému stolu alebo žiadnemu)
+  if (tableId !== itemOptionsTable) { closeItemOptions(); return toast('Stôl sa medzitým zavrel – otvor ho a pridaj znova'); }
+  const groups = itemQs(mi), cgi = optCountGi(groups);
   // naťukané / odložené varianty = každý vlastný riadok (2× Absolut · Dvojitá, 1× Absolut · Trojitá); k tomu aktuálny výber,
   // ak nič naťukané nie je (alebo pri odkladaní je hore niečo vybrané a ešte neodložené)
   const list = itemOptionsVars.map(v => ({ ...v }));
   if (!list.length || (cgi < 0 && optAnyPicked())) {
+    // (2026-12-04b) aktuálny výber ide do košíka → povinné otázky musia byť vybraté; pri počítanej otázke (vodka) bez naťukania
+    // sa kus „bez výberu“ pridá len vtedy, keď ho majiteľ pri otázke povolil – inak nič a hláška „Vyber Veľkosť: …“
+    const miss = optMissing(groups, itemOptionsPicks, -1);
+    if (miss.length) return optNeed(mi, miss, 'Vyber');
     const cur = itemOptionsSel(mi), n = cgi < 0 ? (itemOptionsQty || 1) : 1;
     const same = list.find(v => optVarKey(v) === optVarKey(cur));
     if (same) same.n += n; else list.push({ ...cur, n });
   }
   // (2026-10-19) rovnaká položka s rovnakým výberom sa v košíku zlúči do jedného riadka (2× Mattoni · jemne perlivá),
   // nie dva samostatné riadky; iný výber = iný riadok
-  list.forEach(v => addOptLine(mi, v.note, v.mult, v.n));
+  // (2026-12-04c, kontrola 4) veľa možností = dlhá poznámka → do košíka len to, čo dostane bar (80 znakov), a hláška ako pri ✎
+  // (kontrola 5) veľkosť / povinná možnosť ide dopredu, aby ju rez neodstrihol (noteFit)
+  const cut = list.some(v => noteFit(mi, v.note) !== (v.note || ''));
+  list.forEach(v => { v.note = noteFit(mi, v.note); addOptLine(mi, v.note, v.mult, v.n); });
   if (list.length === 1) { const v = list[0]; toast(`+${v.n}× ${mi.name}${v.note ? ' · ' + v.note : ''}${v.mult > 1 ? ` (= ${v.n * v.mult} ks)` : ''}`); }
   else toast(`+ ${mi.name}: ${list.map(v => `${v.n}× ${v.note || 'bez výberu'}`).join(', ')}`);
+  if (cut) toast('✂ Poznámka je dlhá – na bar ide najviac 80 znakov, koniec sa odstrihol', 5000);
   closeItemOptions();
   renderItems(); renderFavs(); renderCart();
 }
@@ -4086,10 +4264,15 @@ function removeItem(id) {
   // hľadá od konca - pri položkách s vlastnou sumou (napr. biliard) tak odoberie naposledy pridanú
   let idx = -1;
   for (let i = cart.length - 1; i >= 0; i--) { if (cart[i].menuId === id && !cart[i].note && !cart[i].lg) { idx = i; break; } }
+  // (2026-12-04b) žiadny riadok bez výberu (napr. vodka s povinnou otázkou – každý riadok má Klasik / Dvojitá) → uberie z posledného riadka
+  let fb = false;
+  if (idx === -1) for (let i = cart.length - 1; i >= 0; i--) { if (cart[i].menuId === id && !cart[i].lg) { idx = i; fb = true; break; } }
   if (idx === -1) return;
   const c = cart[idx];
-  if (c.price != null) cart.splice(idx, 1);
-  else { c.qty--; if (c.qty <= 0) cart.splice(idx, 1); }
+  // (2026-12-04b, kontrola) vždy po 1 kuse – predtým riadok s cenou (aj zo 🔁 Zopakovať na zamestnaneckom účte / so zľavou) zmizol
+  // celý jedným ťuknutím; riadok s vlastnou sumou (biliard) má 1 kus, takže zmizne ako doteraz
+  c.qty--; if (c.qty <= 0) cart.splice(idx, 1);
+  if (fb) toast(`−1 ${(S.menu.find(x => x.id === id) || {}).name || ''} · ${c.note || 'bez výberu'}`);   // ktorý variant ubudol
   renderItems(); renderFavs(); renderCart();
 }
 function changeQty(i, d) { cart[i].qty += d; if (cart[i].qty < 1) cart.splice(i, 1); render(); }
@@ -4193,11 +4376,22 @@ function lgPayOk(names) {
   const has = names ? names.includes(LG_NAME) : lgOnTable().length > 0;
   return !has || confirm('🎯 Laser game ešte nie je rozdelený na dospelých / študentov / deti – zaplatí sa ako dospelí.\n\nPokračovať v platbe? (Zrušiť = najprv rozdeliť)');
 }
+// možnosti položky v riadku košíka: názov možnosti → { gi = poradie otázky, q = názov otázky, mult = otázka má ×N (Dvojitá ×2, 2 dl ×2) }
+function noteLabs(c) {
+  const mi = c && S.menu.find(x => x.id === c.menuId), m = new Map();
+  itemQs(mi).forEach((g, gi) => { const mu = g.choices.some(x => optChoice(x).mult > 1);
+    g.choices.forEach(x => { const l = optChoice(x).label; if (!m.has(l)) m.set(l, { gi, q: g.name, mult: mu }); }); });
+  return m;
+}
 function setNote(i) {
   if (!cart[i]) return;
   // existujúcu poznámku rozložíme späť na ťuknuté možnosti + zvyšok ako vlastný text
-  const parts = String(cart[i].note || '').split(' · ').map(s => s.trim()).filter(Boolean);
-  noteEdit = { i, picks: new Set(parts.filter(p => QUICK_NOTES.includes(p))), text: parts.filter(p => !QUICK_NOTES.includes(p)).join(' · ') };
+  // (2026-12-04b, kontrola) vybraná možnosť otázky s ×N (Dvojitá, 2 dl…) sa tu NEMENÍ (opt): podľa nej sa účtuje násobok ×N – po
+  // prepísaní textu by bar lial podľa poznámky a účet rátal podľa starého ×N. Mení sa ubratím (−) a pridaním.
+  // (2026-12-04c, kontrola) ostatné možnosti (Perlivá, Jahoda…) sú v políčku ako predtým – dajú sa prepísať (cena sa nemení)
+  const lab = noteLabs(cart[i]), parts = String(cart[i].note || '').split(' · ').map(s => s.trim()).filter(Boolean);
+  const opt = parts.filter(p => lab.has(p) && lab.get(p).mult), rest = parts.filter(p => !opt.includes(p));
+  noteEdit = { i, opt, picks: new Set(rest.filter(p => QUICK_NOTES.includes(p))), text: rest.filter(p => !QUICK_NOTES.includes(p)).join(' · ') };
   renderNoteModal();
   $('#quickModal').classList.remove('hide');
 }
@@ -4205,6 +4399,7 @@ function renderNoteModal() {
   if (!noteEdit || !cart[noteEdit.i]) return closeQuickModal();
   const mi = S.menu.find(x => x.id === cart[noteEdit.i].menuId);
   $('#quickModalBody').innerHTML = `<h3 style="margin:0 0 4px">📝 Poznámka</h3><p class="muted" style="margin:0 0 10px">${esc(mi ? mi.name : '')}</p>
+    ${noteEdit.opt && noteEdit.opt.length ? `<p id="noteOpts" style="margin:0 0 10px">Vybrané: <b>${esc(noteEdit.opt.join(' · '))}</b><br><small class="muted">Zmeníš ubratím (−) a novým pridaním – podľa toho sa aj účtuje.</small></p>` : ''}
     <div class="row" style="flex-wrap:wrap;gap:6px">${QUICK_NOTES.map((n, k) => `<button type="button" class="btn ${noteEdit.picks.has(n) ? '' : 'ghost'}" style="width:auto;padding:9px 12px" onclick="toggleQuickNote(${k})">${esc(n)}</button>`).join('')}</div>
     <input id="noteText" placeholder="Vlastná poznámka (nepovinné)" value="${esc(noteEdit.text)}" oninput="noteEdit.text=this.value" style="margin-top:10px" onkeydown="if(event.key==='Enter')saveNoteModal()">
     <div class="row" style="gap:6px;margin-top:10px"><button class="btn" onclick="saveNoteModal()">Uložiť</button><button class="btn ghost" onclick="closeQuickModal()">Zrušiť</button></div>`;
@@ -4212,8 +4407,21 @@ function renderNoteModal() {
 function toggleQuickNote(k) { const n = QUICK_NOTES[k]; if (noteEdit.picks.has(n)) noteEdit.picks.delete(n); else noteEdit.picks.add(n); renderNoteModal(); }
 function saveNoteModal() {
   if (!noteEdit || !cart[noteEdit.i]) return closeQuickModal();
-  const note = [...QUICK_NOTES.filter(n => noteEdit.picks.has(n)), String(noteEdit.text || '').trim()].filter(Boolean).join(' · ').slice(0, 120);
+  const lab = noteLabs(cart[noteEdit.i]), opt = noteEdit.opt || [], lc = new Map([...lab].map(([l, v]) => [l.toLowerCase(), l]));
+  // napísaná možnosť aj malými písmenami (biele) = presný názov (Biele) – podľa neho ju nájde aj 🔁 Zopakovať
+  const typed = String(noteEdit.text || '').split(' · ').map(s => s.trim()).filter(Boolean).map(p => lc.get(p.toLowerCase()) || p);
+  // (2026-12-04c, kontrola) napísaná INÁ možnosť otázky s ×N (Jednoduchá k Dvojitej) = bar by lial iné, než sa účtuje → neuloží sa
+  const bad = typed.find(p => lab.has(p) && lab.get(p).mult && !opt.includes(p));
+  if (bad) return toast(`„${bad}“ sa v poznámke nedá – ${lab.get(bad).q} sa účtuje (×2 / ×3): uber kus (−) a pridaj ho znova s novým výberom`, 5000);
+  // možnosti (zamknuté aj napísané) v poradí otázok, každá raz; potom rýchle poznámky a vlastný text. Zamknutá možnosť, ktorú vedúci
+  // medzitým zmazal (okno bolo otvorené), ostane na konci možností
+  const gi = p => (lab.get(p) || { gi: 999 }).gi;
+  const opts = [...new Set([...opt, ...typed.filter(p => lab.has(p) && !lab.get(p).mult)])].sort((a, b) => gi(a) - gi(b));
+  const free = typed.filter(p => !lab.has(p));
+  // (2026-12-04c, kontrola 3) na bar a do účtu ide najviac 80 znakov (buildOrderItems) → v košíku tiež 80, nech čašník vidí, čo pôjde
+  const full = [...opts, ...QUICK_NOTES.filter(n => noteEdit.picks.has(n)), ...free].join(' · '), note = noteFit(S.menu.find(x => x.id === cart[noteEdit.i].menuId), full);
   cart[noteEdit.i].note = note; closeQuickModal(); render();
+  if (note !== full) toast('✂ Poznámka je dlhá – na bar ide najviac 80 znakov, koniec sa odstrihol', 5000);
 }
 
 // ---------- podržanie položky = výber počtu kusov (2, 3, 4…) namiesto ťukania viackrát ----------
@@ -4261,10 +4469,12 @@ function addQty(id, n) {
 }
 
 // ---------- "+1 to isté" priamo z účtu stola (ďalšie pivo bez hľadania v menu) ----------
-function acctPlusOne(name, price) {
-  const mi = S.menu.find(x => x.name === name && Number(x.price) === Number(price)) || S.menu.find(x => x.name === name);
+function acctPlusOne(name, price, orig) {
+  // (2026-12-04c, kontrola) orig = cena pred zľavou: zamestnanecká zľava sa pri odoslaní dá znova, zo zľavnenej by bola 2×
+  const base = Number(orig != null && !isNaN(orig) ? orig : price);
+  const mi = S.menu.find(x => x.name === name && Number(x.price) === base) || S.menu.find(x => x.name === name && Number(x.price) === Number(price)) || S.menu.find(x => x.name === name);
   if (!mi) return toast('Túto položku nejde pridať znova (nie je v menu)');
-  if (mi.customPrice) cart.push({ menuId: mi.id, qty: 1, note: '', price: Number(price) });   // napr. biliard - rovnaká suma
+  if (mi.customPrice) cart.push({ menuId: mi.id, qty: 1, note: '', price: base });   // napr. biliard - rovnaká suma
   else if (itemQs(mi).length) return addItem(mi.id);                                          // vyberie možnosti
   else { const c = cart.find(x => x.menuId === mi.id && !x.lg && !x.note && x.price == null); c ? c.qty++ : cart.push({ menuId: mi.id, qty: 1, note: '' }); }
   // (2026-11-24) predvolene košík ostane zbalený (🧩 Funkcie → „+1“ … nechá košík zbalený), dá sa hneď ťukať ďalšie +1
@@ -4536,7 +4746,9 @@ function cartLanded(fl, ok, own) {
   const el = $('#cart'), a = document.activeElement;
   if (here && el && !el.classList.contains('hide') && !(a && a.closest && a.closest('#cart'))) { renderCart(); if ($('#items')) { renderItems(); renderFavs(); } }
   if (!ok) safeRender();
-  return ok && here && !cart.length;
+  // (2026-12-04b, kontrola) čašník práve vyberá ďalšie kolo v okienku možností / malom okne → stôl sa pod ním nezavrie
+  const qm = $('#quickModal');
+  return ok && here && !cart.length && !itemOptionsFor && !(qm && !qm.classList.contains('hide'));
 }
 // čo sa odoslalo (posledné pre každý stôl, 1 h): iné okno / stará stránka z pamäte prehliadača s presne týmto košíkom ho zahodí
 function draftSentMark(fl) {
@@ -4659,7 +4871,7 @@ function renderCartBody() {
       ${iceOf(c) ? `<button onclick="cycleIce(${i})" title="Ťukni: s ľadom → bez ľadu → ľad zvlášť" style="margin:4px 6px 0 0;padding:3px 9px;border-radius:99px;border:1px solid var(--accent);background:${iceOf(c) === 'with' ? 'var(--card)' : 'var(--warnbg)'};color:var(--ink);font-size:13px;font-weight:700">${ICE_TXT[iceOf(c)]}</button>` : ''}
       ${catExtra(menuCat(c.menuId)).glasses ? `<button onclick="askGlasses('${c.menuId}',${i})" style="margin:4px 0 0;padding:3px 9px;border-radius:99px;border:1px solid var(--accent);background:var(--card);color:var(--ink);font-size:13px;font-weight:700">🥤 ${glassesTxt(Number(c.glasses) || 0)}</button>` : ''}</div>
       <div class="qrow"><button class="qb" title="O 1 menej" onclick="changeQty(${i},-1)">−</button><button onclick="setQty(${i})" title="Ťukni a napíš počet" style="min-width:40px;padding:4px 6px;font-size:17px;font-weight:800;border:2px solid var(--accent);border-radius:8px;background:var(--card);color:var(--ink)">${c.qty}<small style="font-size:11px;font-weight:400;opacity:.7"> ✎</small></button><button class="qb" title="O 1 viac" onclick="changeQty(${i},1)">+</button></div></div>`).join('')}</div>
-    <input id="onote" placeholder="Poznámka k objednávke (nepovinné)" value="${esc(orderNote)}" oninput="orderNote=this.value;draftSave()" style="margin-bottom:8px">
+    <input id="onote" maxlength="120" placeholder="Poznámka k objednávke (nepovinné)" value="${esc(orderNote)}" oninput="orderNote=this.value;draftSave()" style="margin-bottom:8px">
     <div style="display:grid;gap:6px">
       ${barOrderForTable() ? `<button class="btn ok" id="addBarBtn" onclick="addToBarOrder()">➕ Pridať k #${barOrderForTable().no} (ešte na bare) · ${eur(total)}</button>` : ''}
       ${tableId === PN_ID || (addToBar && barOrderForTable()) ? '' : `<button class="btn ${barOrderForTable() ? 'ghost' : ''}" id="sendBtn" onclick="sendOrder()">📤 Odoslať na bar${barOrderForTable() ? ' ako novú' : ''} · ${eur(total)}</button>`}
@@ -4854,10 +5066,12 @@ async function clearTableAccount() {
   if (!/^zmaza[tť]$/i.test(v.trim())) return toast('Nezmazané – nenapísal si ZMAZAŤ');
   try { await call('POST', `/api/tables/${tableId}/clearAccount`, {}); draftReacct(t.id, true); toast(`🗑 Účet ${t.name} zmazaný (${eur(total)})`); render(); } catch (e) {}
 }
-async function removeAcctItem(name, price, have) {
+// (2026-12-04c, kontrola 4) orig = pôvodná cena riadka (účet stola delí riadky aj podľa nej) – zmaže sa práve z toho riadka, nie z iného
+// s rovnakým názvom a cenou (zamestnanecký účet: Biliard 0 € z 6 € aj z 8 €)
+async function removeAcctItem(name, price, have, orig) {
   const n = await askRemoveQty(name, have || 1); if (!n) return;
   const tId = tableId;
-  await call('POST', `/api/tables/${tId}/removeItem`, { name, price, qty: n });
+  await call('POST', `/api/tables/${tId}/removeItem`, { name, price, qty: n, ...(orig != null && !isNaN(orig) ? { orig } : {}) });
   draftReacct(tId);   // (2026-11-30b) vlastná zmena účtu – rozpísaná sa na ňu nebude pýtať
   toast(`Odstránené: ${n}× ${name}`);
 }
@@ -4937,9 +5151,9 @@ function renderBill() {
     <h2 style="margin-top:22px">Alebo platba po častiach - klikaj na položky</h2>
     <p class="muted" style="margin:0 0 10px">Každé kliknutie pridá 1 kus do platby teraz. Kliknutím na číslo na položke ho o 1 uberieš.</p>
     <div class="items">${rows.map(r => { const k = r.name + '|' + r.price; const sel = billSel[k] || 0; return `
-      <button class="item" style="${sel >= r.qty ? 'opacity:.55' : ''}" onclick="billTap('${k.replace(/'/g, "\\'")}',${r.qty})">
+      <button class="item" style="${sel >= r.qty ? 'opacity:.55' : ''}" onclick="billTap(${esc(JSON.stringify(k))},${r.qty})">
         <b>${esc(r.name)}</b><span>${eur(r.price)} · na účte ${r.qty}×</span>
-        ${sel ? `<div class="q" onclick="event.stopPropagation();billMinus('${k.replace(/'/g, "\\'")}')">${sel}</div>` : ''}
+        ${sel ? `<div class="q" onclick="event.stopPropagation();billMinus(${esc(JSON.stringify(k))})">${sel}</div>` : ''}
       </button>`; }).join('')}</div>
     <div class="card" style="margin-top:10px"><div class="total"><span>Na platbu teraz</span><span>${eur(selTotal)}</span></div></div>
     <div style="display:grid;gap:8px;margin-top:10px">
@@ -6715,7 +6929,7 @@ function renderSettings() {
 
   // (2026-11-24) 🧩 spoločné možnosti: vytvoria sa raz (napr. Kávy – Mlieko), priradia sa k viacerým položkám naraz
   const optSetsCard = `<h2>🧩 Spoločné možnosti</h2><div class="card">
-      <p class="muted" style="font-size:13px;margin:0 0 8px">Napr. „Kávy“ s otázkou Mlieko (S mliekom, Bez mlieka) – vytvoríš raz a priradíš ku všetkým kávam. Keď tu niečo zmeníš, zmení sa to pri všetkých naraz. Čašník pri pridaní len ťukne, čo chce (vybrať nemusí nič).</p>
+      <p class="muted" style="font-size:13px;margin:0 0 8px">Napr. „Kávy“ s otázkou Mlieko (S mliekom, Bez mlieka) – vytvoríš raz a priradíš ku všetkým kávam. Keď tu niečo zmeníš, zmení sa to pri všetkých naraz. Čašník pri pridaní len ťukne, čo chce. Pri otázke zaškrtnuté „Bez výberu“ = nemusí vybrať nič; odškrtnuté = musí vybrať jednu možnosť (napr. vodka: Klasik / Dvojitá / Trojitá).</p>
       ${optSets().map(s => { const used = S.menu.filter(m => itemSetIds(m).includes(s.id)), nq = parseOpts(s.o).length;
         return `<details ${openOptSets.has(s.id) ? 'open' : ''} ontoggle="toggleOptSetOpen('${s.id}',this.open)" style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px">
         <summary style="cursor:pointer;font-weight:700">${esc(s.n)} <span class="muted" style="font-weight:400">· ${nq} ${nq === 1 ? 'otázka' : nq >= 2 && nq <= 4 ? 'otázky' : 'otázok'} · pri ${used.length} ${used.length === 1 ? 'položke' : 'položkách'}</span></summary>
@@ -6931,6 +7145,8 @@ function optEditorHtml(ctx) {
         <button class="del" style="width:auto;padding:6px 10px" title="Zmazať celú otázku" onclick="optDelQ('${ctx}',${qi})">✕</button></div>
       <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin:6px 0"><input type="checkbox" style="width:auto" ${q.multi ? 'checked' : ''} onchange="optMultiQ('${ctx}',${qi},this.checked)">do JEDNÉHO kusu viac naraz (napr. šľahačka aj jahody na 1 čokoládu)</label>
       ${q.multi ? `<div class="muted" style="font-size:12px;margin:-2px 0 6px">${q.choices.some(c => optChoice(c).mult > 1) ? '⚠️ Pri ×2 / ×3 sa nepoužije – vždy 1 možnosť na kus. ' : ''}Viac kusov (napr. 2× Biele + 1× Červené) netreba zaškrtávať – naťukajú sa pri objednávaní.</div>` : ''}
+      ${gMulti(q) || q.choices.length < 2 ? '' : `<label style="display:flex;align-items:center;gap:6px;font-size:13px;margin:6px 0"><input type="checkbox" style="width:auto" ${q.req ? '' : 'checked'} onchange="optNoneQ('${ctx}',${qi},this.checked)">ponúknuť aj „Bez výberu“ – dá sa nevybrať nič (nezaškrtnuté = čašník musí vybrať jednu možnosť)</label>
+      ${optReq(q) && !q.choices.some(c => optChoice(c).mult === 1) ? '<div style="font-size:12px;margin:-2px 0 6px;color:var(--warn)">⚠️ Žiadna možnosť nie je ×1 – obyčajný kus (napr. jednoduchú vodku) potom nepridáš. Doplň možnosť, napr. „Klasik“, alebo zaškrtni „Bez výberu“.</div>' : ''}`}
       <div class="row" style="flex-wrap:wrap;gap:6px">${q.choices.map((c, ci) => { const o = optChoice(c); return `<span style="display:inline-flex;align-items:center;gap:2px;padding:4px 4px 4px 11px;border-radius:99px;border:1px solid ${o.mult > 1 ? 'var(--accent)' : 'var(--line)'};background:var(--bg);font-size:14px">${esc(o.label)}<button title="Koľkokrát sa zaráta (napr. 2 dl alebo dvojitá = ×2)" onclick="optMultChoice('${ctx}',${qi},${ci})" style="border:none;background:none;cursor:pointer;padding:0 4px 0 8px;font-size:13px;font-weight:800;color:${o.mult > 1 ? 'var(--accent)' : 'var(--muted)'};opacity:${o.mult > 1 ? 1 : .6}">×${o.mult}</button><button title="Odobrať" onclick="optDelChoice('${ctx}',${qi},${ci})" style="border:none;background:none;color:var(--warn);font-size:15px;cursor:pointer;padding:0 6px">✕</button></span>`; }).join('') || '<span class="muted" style="font-size:13px">zatiaľ žiadne možnosti – napíš ich nižšie</span>'}</div>
       <div class="row" style="gap:6px;margin-top:6px"><input id="optNew-${d}-${qi}" maxlength="40" placeholder="Nová možnosť" style="flex:1" onkeydown="if(event.key==='Enter'){event.preventDefault();optAddChoice('${ctx}',${qi},this)}">
         <button class="btn" style="width:auto;padding:8px 14px" onclick="optAddChoice('${ctx}',${qi},$('#optNew-${d}-${qi}'))">+</button></div>
@@ -6954,11 +7170,19 @@ async function optEdit(ctx, fn, focusId) {
   const qs = parseOptsEdit(optRaw(ctx));
   if (fn(qs) === false) return;
   const raw = serializeOpts(qs), id = ctx.slice(2);
-  if (raw.length > (ctx[0] === 'm' ? 500 : 1000)) return toast('Príliš veľa možností naraz – rozdeľ ich, prosím');
+  // (kontrola) nič sa neuložilo → prekresliť (inak by napr. zaškrtávatko „Bez výberu“ ostalo prepnuté)
+  if (raw.length > (ctx[0] === 'm' ? 500 : 1000)) { toast('Príliš veľa možností naraz – rozdeľ ich, prosím'); return render(); }
+  // (2026-12-04b, kontrola) zmena sa do S prepíše HNEĎ, nie až po potvrdení servera: ďalšia rýchla úprava pri pomalom spojení inak
+  // vychádzala zo starého stavu a prvú zmenu (napr. „!“ alebo novú možnosť Klasik) prepísala; pri chybe sa vráti pôvodný stav
+  const m = ctx[0] === 'm' ? S.menu.find(x => x.id === id) : null, oldOpts = m ? m.opts : null, oldSets = optSets();
   try {
-    if (ctx[0] === 'm') { await call('PUT', '/api/menu/' + id, { opts: raw }); const m = S.menu.find(x => x.id === id); if (m) m.opts = raw; }
-    else optSetsLocal(await putOptSets(optSets().map(s => s.id === id ? { ...s, o: raw } : s)));
-  } catch (e) { return; }
+    if (ctx[0] === 'm') { if (m) m.opts = raw; await call('PUT', '/api/menu/' + id, { opts: raw }); }
+    else { const list = oldSets.map(s => s.id === id ? { ...s, o: raw } : s); optSetsLocal(list); await putOptSets(list); }
+  } catch (e) {
+    if (ctx[0] === 'm') { const m2 = S.menu.find(x => x.id === id); if (m2 && m2.opts === raw) m2.opts = oldOpts; }
+    else if (optSets().find(s => s.id === id && s.o === raw)) optSetsLocal(oldSets);
+    return render();
+  }
   render();   // (S je už aktualizované hneď – nové políčko existuje a kurzor sa doň vráti)
   const el = focusId && document.getElementById(focusId); if (el) el.focus();
 }
@@ -6971,10 +7195,13 @@ function optDelChoice(ctx, qi, ci) { optEdit(ctx, qs => { if (!qs[qi]) return fa
 function optAddQ(ctx, el) {
   const v = optQClean(el && el.value); if (!v) return;
   const qi = parseOptsEdit(optRaw(ctx)).length;
-  optEdit(ctx, qs => { qs.push({ name: v, multi: false, choices: [] }); }, `optNew-${optDomId(ctx)}-${qi}`);
+  // (2026-12-04b) nová otázka vznikne povinná („Názov!:“, majiteľ: „skôr nech tam vôbec není“) – „Bez výberu“ sa pri nej zapne zaškrtnutím
+  optEdit(ctx, qs => { qs.push({ name: v, multi: false, req: true, choices: [] }); }, `optNew-${optDomId(ctx)}-${qi}`);
 }
 function optRenameQ(ctx, qi, v) { v = optQClean(v); if (!v) return render(); optEdit(ctx, qs => { if (!qs[qi]) return false; qs[qi].name = v; }); }
 function optMultiQ(ctx, qi, on) { optEdit(ctx, qs => { if (!qs[qi]) return false; qs[qi].multi = !!on; }); }
+// (2026-12-04b) zaškrtávatko „ponúknuť aj Bez výberu“ – odškrtnuté = povinná otázka (v texte „Názov!:“)
+function optNoneQ(ctx, qi, on) { optEdit(ctx, qs => { if (!qs[qi]) return false; qs[qi].req = !on; }); }
 function optDelQ(ctx, qi) {
   const q = parseOptsEdit(optRaw(ctx))[qi]; if (!q) return;
   if (q.choices.length && !confirm(`Zmazať otázku „${q.name}“ aj s možnosťami (${q.choices.join(', ')})?`)) return;
@@ -6984,41 +7211,61 @@ async function addOptSet(el) {
   const n = String((el && el.value) || '').trim().slice(0, 40); if (!n) return;
   if (optSets().some(s => s.n.toLowerCase() === n.toLowerCase())) return toast('Spoločné možnosti s týmto názvom už sú');
   const id = 's' + Date.now().toString(36);
-  try { optSetsLocal(await putOptSets([...optSets(), { id, n, o: '' }])); } catch (e) { return; }
+  try { await optSetsSave([...optSets(), { id, n, o: '' }]); } catch (e) { return render(); }
   openOptSets.add(id); render();
   const q = document.getElementById('optNewQ-' + optDomId('s:' + id)); if (q) q.focus();   // rovno napísať prvú otázku
 }
 async function renameOptSet(id, v) {
   const n = String(v || '').trim().slice(0, 40);
-  if (n) try { optSetsLocal(await putOptSets(optSets().map(s => s.id === id ? { ...s, n } : s))); } catch (e) {}
+  if (n) try { await optSetsSave(optSets().map(s => s.id === id ? { ...s, n } : s)); } catch (e) {}
   render();
 }
 // uloží spoločné možnosti a hneď ich prepíše aj v S (nečaká sa na živú zmenu z Firebase – inak by sa prekreslilo staré)
 async function putOptSets(list) { await call('PUT', '/api/access', { optSets: list }); return list; }
 function optSetsLocal(list) { S.access = { ...(S.access || {}), optSets: list }; }
+// (2026-12-04c, kontrola) do S HNEĎ (ako optEdit) a po potvrdení servera už S neprepisovať: pri pomalom spojení by staršia úprava
+// po svojom potvrdení vrátila v S novšiu (napr. „!“ z optEdit) a ďalšia úprava by ju v databáze prepísala. Pri chybe späť.
+async function optSetsSave(list) {
+  const old = optSets(); optSetsLocal(list);
+  try { await putOptSets(list); } catch (e) { if (S.access && S.access.optSets === list) optSetsLocal(old); throw e; }
+}
 async function delOptSet(id) {
   const s = optSets().find(x => x.id === id); if (!s) return;
   const used = S.menu.filter(m => itemSetIds(m).includes(id));
   if (!confirm(`Zmazať spoločné možnosti „${s.n}“?${used.length ? `\nZmiznú aj z ${used.length} ${used.length === 1 ? 'položky' : 'položiek'} (${used.map(m => m.name).join(', ')}).` : ''}`)) return;
   try {
     for (const m of used.filter(m => itemOwnSetIds(m).includes(id))) { const ids = itemOwnSetIds(m).filter(x => x !== id).join(','); await call('PUT', '/api/menu/' + m.id, { sets: ids }); m.sets = ids; }
-    optSetsLocal(await putOptSets(optSets().filter(x => x.id !== id)));
+    await optSetsSave(optSets().filter(x => x.id !== id));
   } catch (e) {}
   if (optAssignFor === id) optAssignFor = null;
   render();
 }
 // výnimky len pre položky, ktoré ešte sú v menu (zmazané sa časom nehromadia)
 const cleanEx = ex => ex.filter(id => S.menu.some(m => m.id === id));
+// (2026-12-04c, kontrola 4) 🧩 položka aj celá kategória: zmena sa zapíše HNEĎ pri ťuknutí zo stavu v tej chvíli (sada cez optSetsSave
+// aj vlastné priradenie položky idú najprv do S) a až potom sa čaká na server – ako optEdit. Ďalšie ťuknutie tak vždy vychádza
+// z novšieho stavu a neskoro dobehnuté potvrdenie servera už nič nevracia ani nedopisuje. (kontrola 3 čakala na zápis položiek a až
+// potom čítala sadu – staršie ťuknutie potom prepísalo novšie: odkliknúť položku a hneď ju zakliknúť → ostala odkliknutá; odkliknúť
+// položky a hneď ✓ celá kategória → ostali vynechané; odškrtnúť kategóriu a hneď ju zaškrtnúť → ostala odškrtnutá)
 async function setItemOptSet(mid, sid, on, noRender) {
   const m = S.menu.find(x => x.id === mid), s = optSets().find(x => x.id === sid); if (!m || !s) return;
   const inCat = Array.isArray(s.cats) && s.cats.includes(m.category);
+  // položka v priradenej kategórii: odkliknutie = výnimka „na toto nie“, zakliknutie výnimku zruší
+  const ex0 = Array.isArray(s.ex) ? s.ex : [], ex = cleanEx(ex0.filter(x => x !== mid)); if (!on && inCat) ex.push(mid);
+  // vlastné priradenie (menu.sets) – v priradenej kategórii netreba, tá ho dá sama
+  const own = itemOwnSetIds(m), ids = own.filter(x => x !== sid); if (on && !inCat) ids.push(sid);
+  const w = [];
+  if (ex.join(',') !== ex0.join(',')) w.push(optSetsSave(optSets().map(x => x.id === sid ? { ...x, ex } : x)));
+  if (ids.join(',') !== own.join(',')) w.push(call('PUT', '/api/menu/' + mid, { sets: ids.join(',') }));
   try {
-    // vlastné priradenie (menu.sets) – v priradenej kategórii netreba, tá ho dá sama
-    const own = itemOwnSetIds(m), ids = own.filter(x => x !== sid); if (on && !inCat) ids.push(sid);
-    if (ids.join(',') !== own.join(',')) { await call('PUT', '/api/menu/' + mid, { sets: ids.join(',') }); m.sets = ids.join(','); }
-    // položka v priradenej kategórii: odkliknutie = výnimka „na toto nie“, zakliknutie výnimku zruší
-    const ex0 = Array.isArray(s.ex) ? s.ex : [], ex = cleanEx(ex0.filter(x => x !== mid)); if (!on && inCat) ex.push(mid);
-    if (ex.join(',') !== ex0.join(',')) optSetsLocal(await putOptSets(optSets().map(x => x.id === sid ? { ...x, ex } : x)));
+    await Promise.all(w);
+    // kategóriu medzitým odobralo iné zariadenie → výnimka by tu ostala zbytočne (položku by vynechala, keď sa sada ku kategórii vráti
+    // inak než cez ✓ celá kategória). Pri nepriradenej kategórii výnimka nič nerobí, takže upratať ju neskoro nevadí.
+    // (kontrola 5) len keď je položka stále v tej istej kategórii: počas premenovania kategórie má položka už nový názov a sada ešte
+    // starý → upratanie by zmazalo platnú výnimku (a premenovanie by ju potom zapísalo bez nej)
+    const cur = optSets().find(x => x.id === sid), mc = (S.menu.find(x => x.id === mid) || m).category;
+    if (cur && mc === m.category && Array.isArray(cur.ex) && cur.ex.includes(mid) && !(Array.isArray(cur.cats) && cur.cats.includes(mc)))
+      await optSetsSave(optSets().map(x => x.id === sid ? { ...x, ex: cur.ex.filter(y => y !== mid) } : x));
   } catch (e) {}
   if (!noRender) render();
 }
@@ -7027,12 +7274,12 @@ async function setItemOptSet(mid, sid, on, noRender) {
 async function setCatOptSet(enc, sid, on) {
   const c = decodeURIComponent(enc), s = optSets().find(x => x.id === sid); if (!s) return;
   const inCat = S.menu.filter(x => x.category === c), ids = new Set(inCat.map(m => m.id));
+  const cats = (Array.isArray(s.cats) ? s.cats : []).filter(x => x !== c); if (on) cats.push(c);
+  const ex = cleanEx((Array.isArray(s.ex) ? s.ex : []).filter(x => !ids.has(x)));
+  const w = [optSetsSave(optSets().map(x => x.id === sid ? { ...x, cats, ex } : x))];
+  if (!on) inCat.filter(m => itemOwnSetIds(m).includes(sid)).forEach(m => w.push(call('PUT', '/api/menu/' + m.id, { sets: itemOwnSetIds(m).filter(x => x !== sid).join(',') })));
   try {
-    if (!on) for (const m of inCat.filter(m => itemOwnSetIds(m).includes(sid))) {
-      const own = itemOwnSetIds(m).filter(x => x !== sid).join(','); await call('PUT', '/api/menu/' + m.id, { sets: own }); m.sets = own; }
-    const cats = (Array.isArray(s.cats) ? s.cats : []).filter(x => x !== c); if (on) cats.push(c);
-    const ex = cleanEx((Array.isArray(s.ex) ? s.ex : []).filter(x => !ids.has(x)));
-    optSetsLocal(await putOptSets(optSets().map(x => x.id === sid ? { ...x, cats, ex } : x)));
+    await Promise.all(w);
     toast(on ? `🧩 „${s.n}“ je teraz pri celej kategórii ${c} (aj pri nových položkách)` : `🧩 „${s.n}“ odobraté z kategórie ${c}`);
   } catch (e) {}
   render();
@@ -7289,7 +7536,9 @@ function sortCats(arr) {
 function allCategories() {
   const set = new Set(S.categories.map(c => c.name));
   S.menu.forEach(m => set.add(m.category));
-  return sortCats([...set]);
+  // (kontrola 5) položka bez kategórie (zápis z offline zariadenia na medzitým zmazanú položku ju vzkriesi len so „sets“ / cenou) by
+  // zhodila celé Nastavenia (c.replace) na každom zariadení vedúceho
+  return sortCats([...set].filter(c => typeof c === 'string' && c));
 }
 async function moveCat(enc, dir) {
   const c = decodeURIComponent(enc), list = allCategories(), i = list.indexOf(c), j = i + dir;
