@@ -262,7 +262,7 @@ try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vy
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-06b</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-06c</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -6654,15 +6654,16 @@ function pctChunks(o, pct) {
   return out.filter(x => x.raw > 0);
 }
 // ---------- 💶 trinkgeľ (2026-10-31) ----------
-// meta/payroll/{deň}/tipMode = 'time' (podľa hodín) | 'eq' (rovným dielom); bez zápisu od 31. 10. 2026 podľa hodín,
-// staršie dni rovným dielom (ako sa vtedy vyplácalo). meta/payroll/{deň}/tm/{payEnc(meno)} = presná suma trinkgeľu
+// meta/payroll/{deň}/tipMode = 'time' (podľa hodín) | 'eq' (rovným dielom); bez zápisu rovným dielom, len dni
+// 31. 10. – 5. 12. 2026 podľa hodín (ako sa vtedy vyplácalo; od 6. 12. 2026 predvolene zase rovným dielom – želanie
+// majiteľa, 2026-12-06c). meta/payroll/{deň}/tm/{payEnc(meno)} = presná suma trinkgeľu
 // pre človeka – zvyšok sa rozdelí medzi ostatných.
 // Podľa hodín: trinkgeľ ÷ dĺžka dňa = suma za hodinu; každá hodina sa delí medzi tých, čo tu vtedy boli
 // (100 € za 10 h = 10 €/h; 4 ľudia → 2,50 € za hodinu každý; 2 h tu bola aj piata → tie 2 h po 2 €, ona 4 €).
 // Kto má ⏰ od – do, bol tu v tom čase (chýbajúca strana = podľa jeho hodín); kto ⏰ nemá, bol tu svoje hodiny
 // až do konca dňa (kto má plný počet hodín, bol tu celý čas).
-const TIP_TIME_FROM = '2026-10-31';
-const tipModeOf = day => { const m = (sharedPay[day] || {}).tipMode; return m === 'eq' || m === 'time' ? m : (day >= TIP_TIME_FROM ? 'time' : 'eq'); };
+const TIP_TIME_FROM = '2026-10-31', TIP_EQ_FROM = '2026-12-06';
+const tipModeOf = day => { const m = (sharedPay[day] || {}).tipMode; return m === 'eq' || m === 'time' ? m : (day >= TIP_TIME_FROM && day < TIP_EQ_FROM ? 'time' : 'eq'); };
 const tipManualRaw = (day, name) => { const v = ((sharedPay[day] || {}).tm || {})[payEnc(name)]; return v === undefined || v === null ? '' : String(v); };
 function tipManualOf(day) {
   const t = (sharedPay[day] || {}).tm || {}, out = {};
