@@ -880,8 +880,8 @@
   // Kým sa nedoplní (tblLate), Uložiť sa nepustí (saveForm).
   function fillLateTable() {
     if (!f || !f.tblLate || !queueLoaded) return;
-    const q = tableQOf(bookings[f.id]), qd = q && q.reserveAt ? new Date(q.reserveAt) : null;
-    if (q && !f.tableId) { f.tableId = q.tableId || ''; f.tableAt = qd ? pad(qd.getHours()) + ':' + pad(qd.getMinutes()) : ''; tblPickG = tblGrpOf(f.tableId); }
+    const qs = tableQsOf(bookings[f.id]);
+    if (qs.length && !fTblIds(f).length) { fTblFrom(f, qs); tblPickG = tblGrpOf(fTblIds(f)[0] || ''); }
     f.tblLate = false;
   }
   function contactPatchOf(k, o, ok, root, map) {
@@ -901,7 +901,12 @@
   const isPlayed = (b, key) => !!(b && b.played && b.played[key]);
   const allPlayed = b => { const g = gamesOf(b); return g.length > 0 && g.every(x => isPlayed(b, x.key)); };
   // 🪑 stôl rezervovaný k laser game = záznam v Objednávkach (queue/<tableQ>)
-  const tableQOf = b => (b && b.tableQ && queueMap[b.tableQ]) ? queueMap[b.tableQ] : null;
+  // (2026-12-06) aj viac stolov (🔗 spojené / celá skupina) – ako 🪑 Rezervovať stôl: každý stôl vlastný záznam, spolu ich drží grp
+  // a tableQ = grp (pri jednom stole id záznamu). Prvý záznam skupiny mohli v Objednávkach zrušiť → ostatné sa nájdu podľa grp.
+  const tableQsOf = b => !b || !b.tableQ ? [] : queueMap[b.tableQ] ? qSibs(b.tableQ) : qList().filter(x => x.grp === b.tableQ);
+  const tableQOf = b => tableQsOf(b)[0] || null;
+  // na zobrazenie: jeden stôl „P1“, spojené „🔗 P1 + P2“, celá skupina „celá skupina P (3 stoly)“ (ako 🪑 Rezervované stoly)
+  const tblTxtOf = q => !q ? '' : q.grp && qSibs(q.id).length > 1 ? qWhere(q) : tableName(q.tableId);
   const tableName = id => { const t = tables.find(x => x.id === id); return t ? t.name : ''; };
   const canUse = () => isMgr || (!!authUser && staffAllowed());
   // ---- 🎁 úprava balíčkov (len vedúci) – zapisuje sa vždy celá mapa settings/rezPackages ----
@@ -1174,7 +1179,7 @@
   const qOfAttr = id => qList().find(q => q.rezAttr === id) || null;
   const qDay = (q, d) => q.reserveAt && bizOfTs(q.reserveAt).date === d;
   const qTime = q => bizOfTs(q.reserveAt).time;
-  const bookingOfQ = qid => live().find(b => b.tableQ === qid) || null;
+  const bookingOfQ = qid => { const g = (queueMap[qid] || {}).grp; return live().find(b => !!b.tableQ && (b.tableQ === qid || b.tableQ === g)) || null; };   // (2026-12-06) aj stoly skupiny (tableQ = grp)
   // 🪑 rezervácia celej skupiny stolov (2026-11-05): každý stôl má vlastný záznam v queue, aby ho čašníci videli pri stole; spolu ich drží grp (= id prvého)
   const qSibs = id => { const q = queueMap[id]; return !q ? [] : q.grp ? qList().filter(x => x.grp === q.grp) : [{ id, ...q }]; };
   // skupina a počet podľa stolov, ktoré ešte existujú (stôl zo skupiny sa dá v Nastaveniach zmazať)
@@ -1341,7 +1346,7 @@
       const b = bookings[id]; if (!b) return;
       u[`${base()}/bookings/${id}/pre`] = null;
       if ((b.status || 'new') === 'new') u[`${base()}/bookings/${id}/status`] = 'confirmed';
-      if (tableQOf(b)) u[`queue/${b.tableQ}/pre`] = null;
+      tableQsOf(b).forEach(x => { u[`queue/${x.id}/pre`] = null; });   // všetky jej stoly
     } else if (k === 'a') {
       attrGroupIds(id).forEach(x => { u[`${base()}/attr/${x}/pre`] = null; const q = env === 'live' ? qOfAttr(x) : null; if (q) u[`queue/${q.id}/pre`] = null; });
     } else qSibs(id).forEach(x => { u[`queue/${x.id}/pre`] = null; });
@@ -1472,7 +1477,7 @@
   function cancBoxHtml(b) {
     const z = lastCancOf(b.id), tb = zrRecs(z).filter(r => r.tableId || r.tn), fg = firstGame(b), busy = fg && fg.date >= todayKey() ? cancBusyTxt(b) : '';
     return `<div class="cbx">✕ <b>Zrušená rezervácia</b>${b.pre === true ? ' – bola ⏳ predbežná' : ''}<br>${cancWhoHtml(cancOf(b))}
-      ${tb.length ? `<br>🪑 S ňou sa zrušil aj stôl ${esc(tb.map(r => r.tn || tableName(r.tableId)).filter(Boolean).join(', ') || '?')}${tb[0].reserveAt ? ' od ' + esc(showT(bizOfTs(tb[0].reserveAt).time)) : ''}` : ''}
+      ${tb.length ? `<br>🪑 S ňou sa ${tb.length > 1 ? 'zrušili aj stoly' : 'zrušil aj stôl'} ${esc(tb.map(r => r.tn || tableName(r.tableId)).filter(Boolean).join(', ') || '?')}${tb[0].reserveAt ? ' od ' + esc(showT(bizOfTs(tb[0].reserveAt).time)) : ''}` : ''}
       ${busy ? `<br><span class="cb">⚠ ${busy}</span>` : ''}
       <br><small>↺ Obnoviť: ✎ Upraviť → Uložiť zmeny – rezervácia bude znova platiť (ak sú časy voľné).</small></div>`;
   }
@@ -1505,6 +1510,7 @@
   }
   function tblGrp(i) { blurNow(); tblPickG = i < 0 ? null : tblGroups().names[i]; render(); }
   // d = deň (6–6), selId = vybraný stôl, pick = funkcia na ťuknutie, ownQ = vlastný záznam v Objednávkach (nie je „iná“ rezervácia), whole = ponúknuť celú skupinu ({on: vybraná skupina})
+  // (2026-12-06) whole.fn = funkcia na ťuk na „Celá skupina“ (inak pickTfWhole), whole.ids = stoly skupiny, ktoré má upravovaná rezervácia (inak všetky)
   // (2026-11-26) selId a ownQ môžu byť aj zoznamy – 🔗 spojené stoly (viac vybraných, viac vlastných záznamov)
   function tblPickHtml(d, selId, pick, ownQ, whole) {
     if (!tables.length) return '<p class="hint" style="margin:0 0 8px">Stoly sa načítavajú z Objednávok…</p>';
@@ -1521,8 +1527,8 @@
     }
     return `<div class="tph"><span>${names.length > 1 ? `Skupina <b style="color:#fff">${esc(grp || 'Ostatné')}</b> – vyber stôl:` : 'Vyber stôl:'}</span>
         ${names.length > 1 ? '<button class="btn ghost sm" onclick="tblGrp(-1)">‹ Skupiny</button>' : ''}</div>
-      <div class="tpk">${whole && g[grp].length > 1 ? `<button class="tpc grp${whole.on === grp ? ' on' : ''}" onclick="pickTfWhole(${names.indexOf(grp)})"><b class="long">Celá skupina</b><small>${g[grp].length} ${plural(g[grp].length, 'stôl', 'stoly', 'stolov')}</small></button>` : ''}${g[grp].map(t => { const r = resOf(t.id);
-        return `<button class="tpc${selL.includes(t.id) || (whole && whole.on === grp) ? ' on' : ''}${r.length ? ' rz' : ''}" style="${colOf(t)}" onclick="${pick}('${t.id}')"><b>${selL.length > 1 && selL.includes(t.id) ? '🔗 ' : ''}${esc(t.name)}</b>
+      <div class="tpk">${whole && g[grp].length > 1 ? `<button class="tpc grp${whole.on === grp ? ' on' : ''}" onclick="${whole.fn || 'pickTfWhole'}(${names.indexOf(grp)})"><b class="long">Celá skupina</b><small>${g[grp].length} ${plural(g[grp].length, 'stôl', 'stoly', 'stolov')}</small></button>` : ''}${g[grp].map(t => { const r = resOf(t.id);
+        return `<button class="tpc${selL.includes(t.id) || (whole && whole.on === grp && (!whole.ids || whole.ids.includes(t.id))) ? ' on' : ''}${r.length ? ' rz' : ''}" style="${colOf(t)}" onclick="${pick}('${t.id}')"><b>${selL.length > 1 && selL.includes(t.id) ? '🔗 ' : ''}${esc(t.name)}</b>
           ${r.length ? r.slice(0, 2).map(q => `<small class="r">${q.pre === true ? '⏳' : '📌'} ${esc(showT(qTime(q)))} ${esc(q.name)}</small>`).join('') + (r.length > 2 ? `<small class="r">+${r.length - 2}</small>` : '') : '<small>voľný</small>'}</button>`; }).join('')}</div>`;
   }
 
@@ -1865,9 +1871,10 @@
   }
   // stôl v Objednávkach, ktorý patrí k rezervácii – pri zrušení/zmazaní sa opýtame, či ho zrušiť tiež
   function tablePatch(u, id, b, ask) {
-    const q = tableQOf(b);
-    if (!q) return;
-    if (!ask || confirm(`Zrušiť aj rezerváciu stola ${tableName(q.tableId) || ''} v Objednávkach?`)) { u[`queue/${b.tableQ}`] = null; u[`${base()}/bookings/${id}/tableQ`] = null; }
+    const qs = tableQsOf(b);   // (2026-12-06) aj 🔗 spojené stoly / celá skupina – všetky naraz
+    if (!qs.length) return;
+    const what = qs.length > 1 ? `stolov ${qs.map(x => tableName(x.tableId)).filter(Boolean).join(' + ')}` : `stola ${tableName(qs[0].tableId) || ''}`;
+    if (!ask || confirm(`Zrušiť aj rezerváciu ${what} v Objednávkach?`)) { qs.forEach(x => { u[`queue/${x.id}`] = null; }); u[`${base()}/bookings/${id}/tableQ`] = null; }
   }
   async function cancelBooking(id) {
     const b = bookings[id]; if (!b || busyAct) return;
@@ -1875,9 +1882,10 @@
     busyAct = true;
     const u = {}; u[`${base()}/bookings/${id}/status`] = 'cancelled'; freeSlotsPatch(u, id, b); tablePatch(u, id, b, true);
     // 🕘 (2026-11-27) do histórie kto a kedy zrušil; stôl zrušený spolu s ňou celý (v rezervácii po ňom nič neostane)
-    const fg = firstGame(b), tq = b.tableQ && u[`queue/${b.tableQ}`] === null ? queueMap[b.tableQ] : null;
+    const fg = firstGame(b), tqs = tableQsOf(b).filter(x => u[`queue/${x.id}`] === null), rec = {};
+    tqs.forEach(x => { rec[x.id] = zrPick({ ...x, tn: tableName(x.tableId) }, Q_KEEP); });
     if (fg) u[zrPath('b')] = zrEntry('b', { d: fg.date, t: fg.time, name: b.name, ref: id, ...(b.pre === true ? { pre: true } : {}),
-      ...(tq ? { rec: { [b.tableQ]: zrPick({ ...tq, tn: tableName(tq.tableId) }, Q_KEEP) } } : {}) });
+      ...(tqs.length ? { rec } : {}) });
     let ok = false;
     try { await updZr(u); toast('Rezervácia zrušená, časy sú voľné (je v ✕ Zrušené)'); ok = true; }
     catch (e) { console.error('[zrušenie]', e); toast('Nepodarilo sa zrušiť.'); }
@@ -1991,19 +1999,20 @@
     if (b && isClosed(b)) return openClosed(id);
     sel = '';
     if (b) {
-      const fg = firstGame(b) || {}, c = contactOf({ id, ...b }), q = tableQOf(b), qd = q && q.reserveAt ? new Date(q.reserveAt) : null;
+      const fg = firstGame(b) || {}, c = contactOf({ id, ...b });
       f = { id, pkg: isMc(b) ? b.pkg : 'laser', day: fg.date || sheetDay, mStart: b.mStart || fg.time || '16:00', mOrder: b.mOrder === 'attr' ? 'attr' : 'games',
         aFrom: hhmm(b.aFrom) ? b.aFrom : '', aTo: hhmm(b.aFrom) && hhmm(b.aTo) ? b.aTo : '',
         name: b.name || '', phone: c.phone, email: c.email, cOk: contactsLoaded, players: +b.players > 0 ? b.players : '?', seat: b.seat || '', note: b.note || '',
-        tableId: q ? (q.tableId || '') : '', tableAt: qd ? pad(qd.getHours()) + ':' + pad(qd.getMinutes()) : '',
         arrive: arrOf(b) ? showT(b.arrive) : '', pre: isPre(b), tblLate: !!(b.tableQ && !queueLoaded),
         items: gamesOf(b).map(g => ({ date: g.date, time: g.time })), err: '' };
+      fTblFrom(f, tableQsOf(b));
     } else {
       const day = (preset && preset.day) || sheetDay, time = preset && preset.time;
       f = { id: '', pkg: 'laser', day, mStart: time || '16:00', mOrder: 'games', aFrom: '', aTo: '', name: '', phone: '', email: '', cOk: true, players: 4, seat: '', note: '',
-        tableId: '', tableAt: '', arrive: '', pre: false, items: time ? [{ date: day, time }] : [], err: '' };
+        arrive: '', pre: false, items: time ? [{ date: day, time }] : [], err: '' };
+      fTblFrom(f, []);
     }
-    tblPickG = tblGrpOf(f.tableId);
+    tblPickG = tblGrpOf(fTblIds(f)[0] || '');
     const ov0 = document.querySelector('.ov'); if (ov0) ov0.scrollTop = 0;
     render();
   }
@@ -2077,14 +2086,21 @@
     const arrive = hhmm(f.arrive) ? bizTime(f.arrive) : '', dayG = f.items.filter(it => it.date === f.day).map(it => toMin(it.time));
     if (arrive && dayG.length && toMin(arrive) > Math.min(...dayG)) return fail(`Prvá hra ${showM(Math.min(...dayG))} je skôr ako príchod ${showT(arrive)} – oprav čas príchodu alebo hry.`);
     if (arrive && toMin(arrive) >= LATE_END) return fail('Príchod by bol až po 2:00 v noci – zadaj skorší čas.');   // pravidlá Firebase pustia najviac 25:59
-    const tableAt = f.tableId ? bizTime(showT(f.tableAt || arrive || (f.items.find(it => it.date === f.day) || f.items[0]).time)) : '';
-    if (f.tableId && !/^[0-2]\d:[0-5]\d$/.test(tableAt)) return fail('Zadaj čas, od kedy je stôl rezervovaný (napr. 18:00).');
-    // 🪑 stôl k laser game: iná rezervácia toho stola do 2 h pred / po (2026-12-04 aj bežná) = neuloží sa; vlastný stôl rezervácie sa nebije
+    // 🪑 stôl k laser game (2026-12-06 aj viac stolov: 🔗 spojené / celá skupina) – tIds = vybrané stoly
+    const tIds = fTblIds(), tableAt = tIds.length ? bizTime(showT(f.tableAt || arrive || (f.items.find(it => it.date === f.day) || f.items[0]).time)) : '';
+    if (tIds.length && !/^[0-2]\d:[0-5]\d$/.test(tableAt)) return fail('Zadaj čas, od kedy je stôl rezervovaný (napr. 18:00).');
+    // iná rezervácia stola do 2 h pred / po (2026-12-04 aj bežná) = neuloží sa; vlastné stoly rezervácie sa nebijú; pri viacerých stoloch sa pozrie každý
     const ownTq = f.id ? (bookings[f.id] || {}).tableQ : '';
-    if (((f.tableId || ownTq) && !queueLoaded) || f.tblLate) return fail('Rezervácie stolov z Objednávok sa ešte načítavajú – skús Uložiť o chvíľu.');
-    const preHit = f.tableId ? tblPreHit(f.tableId, dateAt(f.day, tableAt), ownTq, tblOld(ownTq)) : null;
+    if (((tIds.length || ownTq) && !queueLoaded) || f.tblLate) return fail('Rezervácie stolov z Objednávok sa ešte načítavajú – skús Uložiť o chvíľu.');
+    // kým bol formulár otvorený, stôl mohli v Objednávkach odbaviť / zrušiť – Uložiť by ho rezervovalo znova (možno tam už sedia iní)
+    const q0 = f.tblQ0 || {};
+    if (Object.keys(q0).some(x => !queueMap[x] && tIds.includes(q0[x]))) return fail('Stôl tejto rezervácie medzitým v Objednávkach odbavili alebo zrušili – zavri okno a otvor rezerváciu znova.');
+    const oldRecs = f.id ? tableQsOf(bookings[f.id]) : [], ownIds = oldRecs.map(r => r.id), ownOf = tid => (oldRecs.find(r => r.tableId === tid) || {}).id || '';
+    const preHit = tIds.map(tid => tblPreHit(tid, dateAt(f.day, tableAt), ownIds, tblOld(ownOf(tid)))).find(Boolean);
     if (preHit) return fail(tblPreMsg(preHit));
-    const seatV = seat || (f.tableId ? tableName(f.tableId) : '');
+    const tWhole = !f.join && f.grpName != null && tIds.length > 1;
+    const seatK = s => String(s || '').split(' + ').sort().join(' + ');   // poradie stolov pri znovuotvorení môže byť iné (B1 + P2 / P2 + B1)
+    const seatV = (seat && seatK(seat) !== seatK(f.seatAuto) ? seat : '') || fSeatAuto(f);
     const db = firebase.database(), id = f.id || db.ref(`${base()}/bookings`).push().key, u = {}, bp = `${base()}/bookings/${id}`, cp = `${base()}/contacts/${id}`;
     const games = {}; f.items.forEach(it => { games[rawKey(it.date, it.time)] = true; });   // po polnoci = skutočný nasledujúci dátum
     const old = f.id ? (bookings[f.id] || {}) : {};
@@ -2117,18 +2133,31 @@
         ...(mc && aSet ? { aFrom: f.aFrom, ...(hhmm(f.aTo) ? { aTo: f.aTo } : {}) } : {}), ...(arrive ? { arrive } : {}), ...(f.pre ? { pre: true } : {}) };
       if (phone || email) u[cp] = { ...(phone ? { phone } : {}), ...(email ? { email } : {}) };
     }
-    // 🪑 stôl v Objednávkach (queue) – rovnaký záznam ako rezervácia stola v Objednávkach
-    const oldQ = old.tableQ && queueMap[old.tableQ] ? old.tableQ : '';
-    if (f.tableId) {
-      const qd = { name: name.slice(0, 40), note: ('🎯 laser game ' + f.items.filter(it => it.date === f.day).map(it => showT(it.time)).join(', ')).slice(0, 60),
-        tableId: f.tableId, people: players || null, reserveAt: dateAt(f.day, tableAt), pre: f.pre && old.status !== 'arrived' ? true : null };
-      if (oldQ) Object.keys(qd).forEach(k => { u[`queue/${oldQ}/${k}`] = qd[k]; });
-      else {
-        const qk = db.ref('queue').push().key; u[`queue/${qk}`] = { ...qd, type: '', createdAt: Date.now(), by: rezBy() };
-        if (f.id) u[bp + '/tableQ'] = qk; else u[bp].tableQ = qk;   // nová rezervácia sa zapisuje celá (cesta pod ňou by sa bila)
-      }
-    } else if (oldQ) { u[`queue/${oldQ}`] = null; u[bp + '/tableQ'] = null; }
-    else if (old.tableQ) u[bp + '/tableQ'] = null;   // stôl v Objednávkach už bol odbavený / zmazaný
+    // 🪑 stoly v Objednávkach (queue) – rovnaké záznamy ako 🪑 Rezervovať stôl: každý stôl vlastný záznam (čašník ho vidí pri stole),
+    // viac stolov drží grp (= tableQ rezervácie), 🔗 spojené majú join: true, celá skupina „celá skupina X“ v poznámke; osoby (people) len na jednom, pg na všetkých.
+    // Zachovaný stôl = úprava jeho záznamu, nový stôl = záznam odobratého stola (id, kto a kedy zapísal ostanú) alebo nový, zvyšné sa zmažú.
+    if (tIds.length) {
+      const spare = oldRecs.filter(r => !tIds.includes(r.tableId)).map(r => r.id), moved = new Set();
+      const ids = tIds.map(tid => { const o = ownOf(tid); if (o) return o; const s = spare.shift(); if (s) { moved.add(s); return s; } return db.ref('queue').push().key; });
+      const multi = tIds.length > 1, at = Date.now();
+      // grp ostáva (prvý záznam skupiny mohli v Objednávkach odbaviť – grp sa nemení, aby sa rezervácia stále našla); nová skupina = id prvého
+      const g = !multi ? '' : ownTq && (ids.includes(ownTq) || oldRecs.some(r => r.grp === ownTq && ids.includes(r.id))) ? ownTq : ids[0];
+      const first = Math.max(0, ids.indexOf(g));
+      const note = ('🎯 laser game ' + f.items.filter(it => it.date === f.day).map(it => showT(it.time)).join(', ') + (tWhole ? ' · celá skupina ' + (f.grpName || 'Ostatné') : '')).slice(0, 60);
+      tIds.forEach((tid, i) => {
+        const v = { name: name.slice(0, 40), note, people: i === first ? players || null : null, pg: multi ? players || null : null, reserveAt: dateAt(f.day, tableAt),
+          pre: f.pre && old.status !== 'arrived' ? true : null, grp: g || null, join: multi && !tWhole ? true : null };
+        if (ownOf(tid) || moved.has(ids[i])) { if (moved.has(ids[i])) v.tableId = tid; Object.keys(v).forEach(k => { u[`queue/${ids[i]}/${k}`] = v[k]; }); }
+        else { const n = { ...v, tableId: tid, type: '', createdAt: at, by: rezBy() }; Object.keys(n).forEach(k => { if (n[k] === null) delete n[k]; }); u[`queue/${ids[i]}`] = n; }
+      });
+      spare.forEach(x => { u[`queue/${x}`] = null; });   // odobraté stoly (čo sa nepoužilo pre nový stôl)
+      const tq = g || ids[0];
+      if (!f.id) u[bp].tableQ = tq;   // nová rezervácia sa zapisuje celá (cesta pod ňou by sa bila)
+      else if (tq !== ownTq) u[bp + '/tableQ'] = tq;
+    } else {
+      oldRecs.forEach(r => { u[`queue/${r.id}`] = null; });
+      if (old.tableQ) u[bp + '/tableQ'] = null;   // aj keď stôl v Objednávkach už odbavili / zmazali
+    }
     Object.keys(games).forEach(g => { u[`${base()}/slots/${g.slice(0, 10)}/${g.slice(11)}`] = id; });
     busyAct = true;
     const ff = f;   // okno sa môže počas ukladania zavrieť (✕, Zrušiť, Escape)
@@ -2344,7 +2373,7 @@
       return bs.map(b => {
         const st = stOf(b), g = gamesOf(b), n = g.findIndex(x => x.date === d && x.time === t) + 1;
         const key = rawKey(d, t), pl = isPlayed(b, key), c = contactOf(b), tq = tableQOf(b);
-        const sub = [b.seat ? `📍 ${esc(b.seat)}` : '', tq ? `🪑 ${esc(tableName(tq.tableId))}${tq.reserveAt ? ' od ' + new Date(tq.reserveAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) : ''}` : '',
+        const sub = [b.seat ? `📍 ${esc(b.seat)}` : '', tq ? `🪑 ${esc(tblTxtOf(tq))}${tq.reserveAt ? ' od ' + new Date(tq.reserveAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) : ''}` : '',
           b.note ? `<span class="nt">📝 ${esc(b.note)}</span>` : ''].filter(Boolean).join(' · ');
         return `<tr class="bkr st-${st}${isMc(b) ? ' mc' : ''}${pl ? ' played' : ''}${past}${pc[b.id] ? ' pcol' : ''}"${pcs(b.id, '4a')}><td class="t">${showT(t)}${pl ? ' 🏁' : ''}</td>
           <td><a class="nm" onclick="openDetail('${b.id}')">${isClosed(b) ? '🔒 ' : isMc(b) && b.mOrder !== 'attr' && n === 1 && !arrOf(b) ? '🚪 ' : ''}${esc(b.name)}</a>${flagsHtml(b, d)}${isClosed(b) ? ' <span class="pk cl">Uzavretá spoločnosť</span>' : ''}${g.length > 1 && !isClosed(b) ? ` <small class="mut">${n}/${g.length}</small>` : ''}${isMc(b) ? ` <span class="tag mc">${pIc(b)} ${esc(pkgOf(b).name)}</span>` : ''}${offerTagHtml(b, d, t)}
@@ -2383,7 +2412,7 @@
     // najbližšia neodohratá hra dnes = žltý pásik
     const nextI = d === tk ? rows.findIndex(r => !isPlayed(r.b, r.key) && toMin(r.time) + (+B.game || 15) > nowMin) : -1;
     const nDone = rows.filter(r => isPlayed(r.b, r.key)).length;
-    const where = b => [b.seat || (tableQOf(b) ? tableName(tableQOf(b).tableId) : '') ? `📍 ${esc(b.seat || tableName(tableQOf(b).tableId))}` : '', arrOf(b) ? `🚪 ${esc(showT(arrOf(b)))}` : ''].filter(Boolean).join(' · ');
+    const where = b => [b.seat || tblTxtOf(tableQOf(b)) ? `📍 ${esc(b.seat || tblTxtOf(tableQOf(b)))}` : '', arrOf(b) ? `🚪 ${esc(showT(arrOf(b)))}` : ''].filter(Boolean).join(' · ');
     return `<div class="dayhead">
         <button class="btn ghost sm" onclick="goDay(addDays(sheetDay,-1))">‹</button>
         <div class="ttl">${d === tk ? 'Dnes · ' : ''}${esc(dayTitle(d))}<small>${rows.length ? `${rows.length} ${plural(rows.length, 'hra', 'hry', 'hier')} · odohraté ${nDone}` : 'žiadna hra'}</small></div>
@@ -2940,7 +2969,7 @@
   function custChangeHtml(b) {
     if (b.chA !== 'move' && b.chA !== 'cancel') return '';
     const t = typeof b.ch === 'number' ? new Date(b.ch) : null;
-    return `<div class="warn" style="margin:10px 0 0;font-size:13px">${b.chA === 'cancel' ? '✕ Zákazník rezerváciu <b>ZRUŠIL</b>' : '✎ Zákazník si rezerváciu <b>ZMENIL</b>'} cez odkaz v e-maile${t ? ` (${t.getDate()}. ${t.getMonth() + 1}. ${pad(t.getHours())}:${pad(t.getMinutes())})` : ''}${b.chOld ? `<br>predtým: ${esc(b.chOld)}` : ''}${b.chA === 'move' && tableQOf(b) ? '<br>🪑 Stôl ostal na pôvodný čas – skontroluj ho (✎ Upraviť).' : ''}${b.chA === 'move' && arrOf(b) ? '<br>🚪 Čas príchodu ostal pôvodný – skontroluj ho (✎ Upraviť).' : ''}</div>`;
+    return `<div class="warn" style="margin:10px 0 0;font-size:13px">${b.chA === 'cancel' ? '✕ Zákazník rezerváciu <b>ZRUŠIL</b>' : '✎ Zákazník si rezerváciu <b>ZMENIL</b>'} cez odkaz v e-maile${t ? ` (${t.getDate()}. ${t.getMonth() + 1}. ${pad(t.getHours())}:${pad(t.getMinutes())})` : ''}${b.chOld ? `<br>predtým: ${esc(b.chOld)}` : ''}${b.chA === 'move' && tableQOf(b) ? (tableQsOf(b).length > 1 ? '<br>🪑 Stoly ostali na pôvodný čas – skontroluj ich (✎ Upraviť).' : '<br>🪑 Stôl ostal na pôvodný čas – skontroluj ho (✎ Upraviť).') : ''}${b.chA === 'move' && arrOf(b) ? '<br>🚪 Čas príchodu ostal pôvodný – skontroluj ho (✎ Upraviť).' : ''}</div>`;
   }
   const custMoved = b => b.chA === 'move' && (b.status || 'new') === 'new';   // zmenil a ešte sme ju nepotvrdili
   // (2026-11-20) 📌 záznam z Objednávok (atrakcia, poradovník) – len na pozretie, aj kto a kedy ho zapísal
@@ -2975,7 +3004,9 @@
         ${!mc && arrOf(b) ? `🚪 príchod <b>${esc(showT(arrOf(b)))}</b><br>` : ''}
         🕹 ${[...new Set(g.map(x => x.date))].map(dd => `${esc(dayTitle(dd))}: <b>${g.filter(x => x.date === dd).map(x => nightT(x.time)).join(' · ')}</b>`).join('; ')} <span style="color:var(--muted)">(${g.length} ${plural(g.length, 'hra', 'hry', 'hier')}${g.some(x => isPlayed(b, x.key)) ? `, odohraté ${g.filter(x => isPlayed(b, x.key)).length}` : ''})</span>
         ${st !== 'cancelled' ? `<div class="games">${g.map(x => `<button class="gm${isPlayed(b, x.key) ? ' on' : ''}" onclick="togglePlayed('${b.id}','${x.key}')">${g.some(y => y.date !== x.date) ? esc(dayTitle(x.date)) + ' ' : ''}${nightT(x.time)} ${isPlayed(b, x.key) ? '🏁 odohratá' : '· ťukni = odohratá'}</button>`).join('')}</div>` : ''}
-        ${tableQOf(b) ? `🪑 Stôl <b>${esc(tableName(tableQOf(b).tableId))}</b>${tableQOf(b).reserveAt ? ' od <b>' + new Date(tableQOf(b).reserveAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) + '</b>' : ''} <span style="color:var(--muted)">(rezervovaný v Objednávkach)</span><br>` : b.tableQ ? '<span style="color:var(--muted)">🪑 stôl už bol v Objednávkach odbavený</span><br>' : ''}
+        ${(qs => qs.length ? `🪑 ${qs.length < 2 ? `Stôl <b>${esc(tableName(qs[0].tableId))}</b>` : qIsJoin(qs) ? `Spojené stoly <b>${esc(qs.map(x => tableName(x.tableId)).filter(Boolean).join(' + '))}</b>`
+          : `Celá skupina <b>${esc(qGrpOf(qs))}</b> (${esc(qs.map(x => tableName(x.tableId)).filter(Boolean).join(', '))})`}${qs[0].reserveAt ? ' od <b>' + new Date(qs[0].reserveAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) + '</b>' : ''} <span style="color:var(--muted)">(${qs.length > 1 ? 'rezervované' : 'rezervovaný'} v Objednávkach)</span><br>`
+          : b.tableQ ? '<span style="color:var(--muted)">🪑 stôl už bol v Objednávkach odbavený</span><br>' : '')(tableQsOf(b))}
         ${b.offerPick ? `<br>🎁 Na webe si vybrali: <b>${b.offerPick === 'none' ? 'len laser game (bez ponuky)' : 'ponuku ' + esc(b.offerPick)}</b>${b.offerPick !== 'none' && !offerFor(b) ? ' <span style="color:var(--red)">(málo hráčov – ponuka neplatí)</span>' : ''}` : ''}
         ${[...new Set(g.map(x => x.date))].map(dd => { const oi = offerInfo(b, dd); return oi ? `<br>🎁 Ponuka ${oi.name}${g.some(x => x.date !== dd) ? ` (${esc(dayTitle(dd))})` : ''}: zadarmo hra o <b>${oi.free.map(showT).join(', ')}</b>` : ''; }).join('')}
         ${mc ? `<br>🚪 príchod <b>${esc(showT(mcArrT(b)))}</b> · ${b.mOrder === 'attr' ? 'najprv atrakcie, potom laser game' : 'najprv laser game, potom atrakcie'}<br>
@@ -2997,19 +3028,60 @@
 
   // 🪑 rezervácia stola k laser game – zapíše sa do Objednávok (čašník ju uvidí na dlaždici stola)
   // ťuk na stôl = vybrať, ťuk na vybraný = bez stola
-  function pickFTable(id) {
-    if (!f) return; blurNow();
-    f.tableId = f.tableId === id ? '' : id;
-    if (f.tableId && !f.tableAt) f.tableAt = (hhmm(f.arrive) ? f.arrive : '') || (f.items.find(it => it.date === f.day) || {}).time || '';
-    render();
+  // (2026-12-06) aj viac stolov ako v 🪑 Rezervovať stôl – majiteľ: „vsade kde rezervujem stol tak viem pridat viacej stolov ze spojit alebo celu skupinu“:
+  // 🔗 spojiť (f.join, f.tableIds) alebo celá skupina (f.grpName; pri úprave f.wholeIds = stoly, ktoré skupine ešte ostali – stôl sa dá uvoľniť
+  // v Objednávkach). f.tblQ0 = {záznam: stôl} pri otvorení – Uložiť nerezervuje znova stôl, ktorý medzitým v Objednávkach odbavili / zrušili.
+  function fTblIds(o = f) {
+    if (!o) return [];
+    if (o.join) return [...new Set(o.tableIds || [])].filter(Boolean);
+    if (o.grpName != null) return o.wholeIds ? o.wholeIds.slice() : tables.filter(t => (t.group || '') === o.grpName).map(t => t.id);
+    return o.tableId ? [o.tableId] : [];
   }
+  // stav výberu podľa záznamov v Objednávkach (qs = tableQsOf rezervácie)
+  function fTblFrom(o, qs) {
+    const q = qs[0], qd = q && q.reserveAt ? new Date(q.reserveAt) : null, multi = qs.length > 1, join = qIsJoin(qs);
+    const g0 = qs.map(x => tblGrpOf(x.tableId)).find(g => g !== null);
+    o.join = join; o.tableIds = join ? qs.map(x => x.tableId).filter(Boolean) : [];
+    o.tableId = !multi && q ? q.tableId || '' : '';
+    o.grpName = multi && !join ? (g0 == null ? '' : g0) : null; o.wholeIds = multi && !join ? qs.map(x => x.tableId).filter(Boolean) : null;
+    o.tableAt = qd ? pad(qd.getHours()) + ':' + pad(qd.getMinutes()) : '';
+    o.tblQ0 = {}; qs.forEach(x => { o.tblQ0[x.id] = x.tableId || ''; });
+    o.seatAuto = fSeatAuto(o);
+  }
+  // „Kde budú sedieť“ doplnené zo stolov (P1 / P1 + P2 / celá skupina P); pri úprave sa takto doplnené prepíše podľa nových stolov,
+  // ručne napísané (napr. „gauč“) ostane
+  function fSeatAuto(o) { const ids = fTblIds(o); return (!o.join && o.grpName != null && ids.length > 1 ? 'celá skupina ' + (o.grpName || 'Ostatné') : ids.map(tableName).filter(Boolean).join(' + ')).slice(0, 60); }
+  const fTblFirst = () => (hhmm(f.arrive) ? f.arrive : '') || (f.items.find(it => it.date === f.day) || {}).time || '';   // stôl od príchodu, inak od prvej hry
+  function fTblAtDef() { if (fTblIds().length && !f.tableAt) f.tableAt = fTblFirst(); }
+  function pickFTable(id) {
+    if (!f) return; blurNow(); f.grpName = null; f.wholeIds = null;
+    if (f.join) f.tableIds = f.tableIds.includes(id) ? f.tableIds.filter(x => x !== id) : f.tableIds.concat(id);
+    else f.tableId = f.tableId === id ? '' : id;
+    fTblAtDef(); render();
+  }
+  // 🪑 jeden stôl ↔ 🔗 spojiť viac stolov (vybrané stoly ostanú vybrané)
+  function fJoin(on) {
+    if (!f || !!f.join === on) return; blurNow();
+    if (on) { f.tableIds = fTblIds(); f.grpName = null; f.wholeIds = null; }
+    else { f.tableId = f.tableIds[0] || ''; f.tableIds = []; }
+    f.join = on; fTblAtDef(); render();
+  }
+  function pickFWhole(i) { if (!f) return; blurNow(); const n = tblGroups().names[i]; f.tableId = ''; f.wholeIds = null; f.grpName = f.grpName === n ? null : n; fTblAtDef(); render(); }
+  function fNoTable() { if (!f) return; blurNow(); f.tableId = ''; f.tableIds = []; f.grpName = null; f.wholeIds = null; render(); }
   function tableFormHtml() {
-    const first = (hhmm(f.arrive) ? f.arrive : '') || (f.items.find(it => it.date === f.day) || {}).time || '';   // stôl od príchodu, inak od prvej hry
-    return `<label class="f">🪑 Rezervovať aj stôl (zapíše sa do Objednávok)${f.tableId ? ` – vybraný <b style="color:var(--yellow)">${esc(tableName(f.tableId))}</b>` : ' – nepovinné'}</label>
-      ${tblPickHtml(f.day, f.tableId, 'pickFTable', f.id && bookings[f.id] ? bookings[f.id].tableQ : '')}
-      ${f.tableId ? `<div class="row2"><div><label class="f">Stôl od</label><input id="fTableAt" ${TPIN} value="${esc(f.tableAt || first ? showT(f.tableAt || first) : '')}" oninput="f.tableAt=this.value" title="od kedy je stôl rezervovaný"></div>
-        <div><label class="f">&nbsp;</label><button class="btn ghost" style="width:100%" onclick="pickFTable('${f.tableId}')">✕ Bez stola</button></div></div>` : ''}
-      ${f.tableId ? `<p class="hint" style="margin:-4px 0 8px">Stôl ${esc(tableName(f.tableId))} bude v Objednávkach rezervovaný na ${esc(dayTitle(f.day))} od ${esc(f.tableAt || first ? showT(f.tableAt || first) : '—')}${f.players === '?' ? ' (počet osôb ?)' : ` pre ${esc(f.players)} ${plural(+f.players || 0, 'osobu', 'osoby', 'osôb')}`}.</p>` : ''}`;
+    const ids = fTblIds(), names = ids.map(tableName).filter(Boolean), whole = !f.join && f.grpName != null && ids.length > 1, first = fTblFirst();
+    const at = f.tableAt || first ? showT(f.tableAt || first) : '', Y = s => `<b style="color:var(--yellow)">${esc(s)}</b>`;
+    const own = f.id ? tableQsOf(bookings[f.id]).map(x => x.id) : [];
+    const ppl = f.players === '?' ? ' (počet osôb ?)' : ` pre ${esc(f.players)} ${plural(+f.players || 0, 'osobu', 'osoby', 'osôb')}`, when = `na ${esc(dayTitle(f.day))} od ${esc(at || '—')}${ppl}`;
+    return `<label class="f">🪑 Rezervovať aj stôl (zapíše sa do Objednávok)${!ids.length ? ' – nepovinné' : whole ? ` – vybraná celá skupina ${Y(f.grpName || 'Ostatné')}`
+        : ids.length > 1 ? ` – spoja sa ${Y(names.join(' + '))}` : ` – vybraný ${Y(names[0] || '')}`}</label>
+      <div class="seg"><button class="${f.join ? '' : 'on'}" onclick="fJoin(false)">🪑 Jeden stôl</button><button class="${f.join ? 'on' : ''}" onclick="fJoin(true)">🔗 Spojiť viac stolov</button></div>
+      ${tblPickHtml(f.day, f.join ? f.tableIds : f.tableId, 'pickFTable', own, f.join ? null : { on: f.grpName, fn: 'pickFWhole', ids: f.wholeIds })}
+      ${f.join && ids.length < 2 ? `<p class="hint" style="margin:-4px 0 8px">${ids.length ? 'Ťukni aj na stôl, ktorý sa k nemu pristaví (aj z inej skupiny – ‹ Skupiny).' : 'Ťukni na všetky stoly, ktoré sa spoja. Ťuk na vybraný ho odoberie.'}</p>` : ''}
+      ${ids.length ? `<div class="row2"><div><label class="f">${ids.length > 1 ? 'Stoly od' : 'Stôl od'}</label><input id="fTableAt" ${TPIN} value="${esc(at)}" oninput="f.tableAt=this.value" title="od kedy je stôl rezervovaný"></div>
+        <div><label class="f">&nbsp;</label><button class="btn ghost" style="width:100%" onclick="fNoTable()">✕ Bez stola</button></div></div>
+        <p class="hint" style="margin:-4px 0 8px">${whole ? `Celá skupina ${esc(f.grpName || 'Ostatné')} (${esc(names.join(', '))}) bude v Objednávkach rezervovaná ${when}.`
+          : ids.length > 1 ? `Stoly ${esc(names.join(' + '))} budú v Objednávkach rezervované ako 🔗 spojené ${when}.` : `Stôl ${esc(names[0] || '')} bude v Objednávkach rezervovaný ${when}.`}</p>` : ''}`;
   }
 
   // 🚪 kedy prídu (nepovinné): najprv príchod, potom sa zakliknú hry; časy pred príchodom sú v mriežke stlmené
@@ -3112,7 +3184,7 @@
     else if (!loaded && !loadErr) { app.innerHTML = html + '<p class="empty">Načítavam rezervácie…</p>'; return; }
     else html += view === 'cal' ? preBoxHtml() + calHtml() : view === 'sheet' ? preBoxHtml() + sheetHtml() : view === 'play' ? playHtml() : preBoxHtml() + listHtml();
     html += `<p class="empty" style="font-size:12px;margin-top:14px">${env === 'test' ? '🧪 Testovacia časť – sem idú rezervácie z webu, kým je plugin v režime „Test“.' : '🟢 Ostré rezervácie zákazníkov z webu.'} Čo tu pridáš, upravíš alebo zrušíš, sa hneď ukáže na webe (obsadené / voľné časy).</p>
-      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-04</footer>`;
+      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-06</footer>`;
     if (f) html += formHtml();
     else if (af) html += attrFormHtml();
     else if (tf) html += tblFormHtml();
