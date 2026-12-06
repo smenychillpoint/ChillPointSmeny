@@ -262,7 +262,7 @@ try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vy
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-06</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-06b</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -773,7 +773,8 @@ async function editGuest(id) {
 // História zmazaných objednávok/platieb pre vedúceho (kto, kedy, čo). Zapisuje sa až PO zmazaní a chyba (napr. ešte
 // nenahraté Firebase pravidlá pre "deletedLog") samotné zmazanie neblokuje - len sa nezaznamená.
 let delLog = null, delLogLoading = false;
-function logDeleted(o) {
+// (2026-12-06b) cg = spoločný kľúč pre 🗑 Zmazať celý účet stola (↺ Vrátiť v Zmazaných vráti celý účet naraz)
+function logDeleted(o, cg) {
   try {
     const who = isManager ? 'Vedúci' : (store.get('waiter', '') || 'neznámy');
     const paid = o.status === 'zaplatena';
@@ -782,6 +783,9 @@ function logDeleted(o) {
     const rec = { no: Number(o.no) || 0, tableName: str(o.tableName, 40), total: Math.round(sumOrders([o]) * 100) / 100,
       items: str((o.items || []).map(i => `${i.qty}× ${i.name}`).join(', '), 400), status: str(isTicket(o) ? 'zaplateny-listok' : o.status, 20),
       day: paid ? orderDayKey(o) : tkPay ? orderDayKey(tkPay) : (bizDay || bizTodayISO()), deletedAt: now(), by: str(who, 60), ...((paid ? o.staff : tkPay && tkPay.staff) ? { staff: true } : {}), ...(!paid && isTicket(o) && !tkPay && !tkUnsure(o) ? { noPay: true } : {}) };
+    // (2026-12-06b) ↺ nezaplatená objednávka: celé dáta (od), nech ju vedúci vie v 🗑 Zmazaných vrátiť na stôl
+    try { if (!paid && !isTicket(o) && (o.items || []).length) rec.od = retOd(o); } catch (e) {}
+    if (cg) rec.cg = String(cg);
     db.ref('deletedLog').push(rec).then(() => { if (!delLogLoading) { delLog = null; safeRender(); } }).catch(() => {});
   } catch (e) {}
 }
@@ -842,7 +846,8 @@ async function callInner(m, [col, id, action], body) {
       const os = tableOrders(id); if (!os.length) fail('Na stole nie je žiadny účet');
       const u = {}; os.forEach(o => { u[o.id] = null; });
       await db.ref('orders').update(u);
-      os.forEach(o => logDeleted(o));
+      const cg = os.length > 1 ? db.ref('deletedLog').push().key : '';   // (2026-12-06b) ↺ celý účet naraz
+      os.forEach(o => logDeleted(o, cg));
       if (guestOf(id)) clearGuest(id);
       if (isStaffTable(id)) db.ref('meta/staffTables/' + id).remove().catch(() => {});
       return { n: os.length };
@@ -889,13 +894,14 @@ async function callInner(m, [col, id, action], body) {
       const guest = guestOf(id);
       // pri 🌙 pracovnom dni sa platba rozdelí na dve: nahodené do toho dňa → pod pracovný deň, nahodené neskôr → podľa času platby
       const groups = bizDay ? [paidItems.filter(it => toBizDay(it.at)), paidItems.filter(it => !toBizDay(it.at))].filter(g => g.length) : [paidItems];
-      let kB = null, kL = null;   // (2026-11-07) kľúč platby pod 🌙 pracovný deň / platby podľa času platby
+      let kB = null, kL = null, pg0 = null;   // (2026-11-07) kľúč platby pod 🌙 pracovný deň / platby podľa času platby; pg0 (2026-12-06b) = časti jednej platby ↺ vráti spolu
       for (const items of groups) {
         const r = await db.ref('meta/lastNo').transaction(n => ((n || 0) % 999) + 1);
         const newKey = db.ref('orders').push().key;
+        if (!pg0) pg0 = newKey;
         if (bizDay && !toBizDay(items[0].at)) kL = newKey; else kB = newKey;
         u[newKey] = { no: r.snapshot.val(), tableId: t.id, tableName: t.name, waiter: str(body.waiter, 30), ...(guest ? { guest } : {}),
-          note: '', items, status: 'zaplatena', createdAt: now(), paidAt: now(), ...(toBizDay(items[0].at) ? { businessDay: bizDay } : {}),
+          note: '', items, status: 'zaplatena', createdAt: now(), paidAt: now(), ...(toBizDay(items[0].at) ? { businessDay: bizDay } : {}), ...(groups.length > 1 ? { pg: pg0 } : {}),
           ...(isStaffTable(id) ? { staff: true, staffName: str(staffNameOf(id), 40) } : {}) };
       }
       // 💶 ostáva na bare: lístok nemá tableId (nie je na účte stola ani v starej verzii appky), cieľ je v dest, meno v guest.
@@ -942,6 +948,8 @@ async function callInner(m, [col, id, action], body) {
       });
       // ord = z čoho sa účet skladal podľa času objednania (pre ⏰ % čašníka, ktorý tu bol len časť dňa)
       const ord = os.filter(o => typeof o.createdAt === 'number').map(o => ({ t: o.createdAt, v: sumOrders([o]) })).filter(x => x.v > 0).slice(0, 50);
+      // (2026-12-06b) si = čo bolo na rozdelenom účte (položky), sp = kľúč 1. podielu – drží spolu všetky podiely (↺ Vrátiť účet)
+      const si = os.flatMap(o => o.items.map(it => retItem(it, o))).filter(i => i.qty > 0);
       const r = await db.ref('meta/lastNo').transaction(n => ((n || 0) % 999) + 1);
       const n0 = r.snapshot.val();
       const guest = guestOf(id);
@@ -956,7 +964,7 @@ async function callInner(m, [col, id, action], body) {
         remainingCents -= amountCents;
         const key = shareKeys[i];
         u[key] = { no: ((n0 - 1 + i) % 999) + 1, tableId: t.id, tableName: t.name, waiter: str(body.waiter, 30), note: '', ...(guest ? { guest } : {}),
-          items: [{ name: `Podiel účtu (${i + 1}/${parts})`, price: Math.round(amountCents) / 100, qty: 1 }], ...(ord.length ? { ord } : {}),
+          items: [{ name: `Podiel účtu (${i + 1}/${parts})`, price: Math.round(amountCents) / 100, qty: 1 }], ...(ord.length ? { ord } : {}), sp: shareKeys[0], ...(si.length ? { si } : {}),
           status: 'zaplatena', createdAt: now(), paidAt: now(), ...(splitBiz ? { businessDay: bizDay } : {}),
           ...(isStaffTable(id) ? { staff: true, staffName: str(staffNameOf(id), 40) } : {}) };
       }
@@ -3765,10 +3773,14 @@ function renderHistory() {
     return;
   }
   let paid = splitDupFilter(S.orders.filter(o => o.status === 'zaplatena' && o.items.length && orderDayKey(o) === dateKey(histDate))).sort((a, b) => b.paidAt - a.paidAt);
+  // (2026-12-06b) ↺ vrátené na stôl: v zozname ostanú (prečiarknuté), do tržby ani počtu sa nerátajú
+  let retd = S.orders.filter(o => o.status === 'zaplatena' && o.ret && !o.items.length && orderDayKey(o) === hk);
   const total = sumOrders(paid.filter(o => !o.staff));   // zamestnanecké účty nie sú tržba
   const q = fold(histFilter || '');
-  if (q) paid = paid.filter(o => fold(o.tableName || '').includes(q) || fold(o.sec || '').includes(q) || fold(o.guest || '').includes(q) || String(o.no).includes(q) || o.items.some(i => fold(i.name || '').includes(q)));
-  histPaidIds = paid.map(x => x.id);
+  const hit = o => fold(o.tableName || '').includes(q) || fold(o.sec || '').includes(q) || fold(o.guest || '').includes(q) || String(o.no).includes(q) || retItemsOf(o).some(i => fold(i.name || '').includes(q)) || retArr(o.si).some(i => fold(i.name || '').includes(q));
+  if (q) { paid = paid.filter(hit); retd = retd.filter(hit); }
+  const list = [...paid, ...retd].sort((a, b) => b.paidAt - a.paidAt);
+  histPaidIds = list.map(x => x.id);
   const fmtTime = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   $('#app').innerHTML = `
     <div class="row" style="justify-content:space-between;margin-bottom:6px">
@@ -3778,12 +3790,12 @@ function renderHistory() {
     </div>
     ${!isToday ? `<div style="text-align:center;margin-bottom:10px"><button class="btn ghost" style="width:auto" onclick="histDate=bizTodayDate();render()">Dnes</button></div>` : ''}
     <div class="card"><div class="total"><span>Tržba za deň</span><span>${eur(total)}</span></div>
-      <p class="muted" style="margin:4px 0 0">${paid.length} zaplaten${paid.length === 1 ? 'á objednávka' : (paid.length >= 2 && paid.length <= 4 ? 'é objednávky' : 'ých objednávok')}</p></div>
+      <p class="muted" style="margin:4px 0 0">${paid.length} zaplaten${paid.length === 1 ? 'á objednávka' : (paid.length >= 2 && paid.length <= 4 ? 'é objednávky' : 'ých objednávok')}${retd.length ? ` · ↺ ${retd.length} ${retd.length === 1 ? 'vrátená' : 'vrátené'} na stôl (nerátajú sa)` : ''}</p></div>
     <input id="histFilterInput" value="${esc(histFilter)}" placeholder="🔍 Hľadať (stôl, meno, položka, č. objednávky)…" style="margin-top:10px" oninput="histFilter=this.value;renderHistory()">
-    ${paid.length ? `<div class="card" style="padding:0;margin-top:12px">${paid.map(o => `<div class="line" style="cursor:pointer" onclick="openPaid('${o.id}',histPaidIds)">
-        <div class="n"><b>${fmtTime(o.paidAt)}</b> · ${esc(o.tableName)}${o.sec ? ' · 📍 ' + esc(o.sec) : ''}${o.guest ? ' · 👤 ' + esc(o.guest) : ''} · #${o.no}${o.upfront ? ' · 💶 hneď' : ''}${o.staff ? ` <span class="pill" style="background:var(--line)">👤 zamestnanec${o.staffName ? ' ' + esc(o.staffName) : ''} · mimo tržby</span>` : ''}
-          <small>${o.items.map(i => `${i.qty}× ${esc(i.name)}`).join(', ')}</small></div>
-        <span>${eur(sumOrders([o]))}</span>
+    ${list.length ? `<div class="card" style="padding:0;margin-top:12px">${list.map(o => `<div class="line" style="cursor:pointer${o.ret ? ';opacity:.6' : ''}" onclick="openPaid('${o.id}',histPaidIds)">
+        <div class="n"><b>${fmtTime(o.paidAt)}</b> · ${esc(o.tableName)}${o.sec ? ' · 📍 ' + esc(o.sec) : ''}${o.guest ? ' · 👤 ' + esc(o.guest) : ''} · #${o.no}${o.upfront ? ' · 💶 hneď' : ''}${o.staff ? ` <span class="pill" style="background:var(--line)">👤 zamestnanec${o.staffName ? ' ' + esc(o.staffName) : ''} · mimo tržby</span>` : ''}${retPill(o)}
+          <small>${retItemsOf(o).map(i => `${i.qty}× ${esc(i.name)}`).join(', ')}</small></div>
+        <span>${o.ret ? `<s>${eur(retSum(o))}</s>` : eur(sumOrders([o]))}</span>
       </div>`).join('')}</div>` : `<div class="empty">${q ? 'Nič nenájdené.' : 'Za tento deň zatiaľ nič nebolo zaplatené.'}</div>`}
     <button class="btn ghost" style="margin-top:14px;width:100%" onclick="showHist=false;render()">← Späť na stoly</button>
     ${paidOverlay()}`;
@@ -4037,7 +4049,7 @@ function renderTable() {
   const staffBanner = isStaffTable(tableId) ? `<div class="card" style="margin-bottom:12px;padding:10px 14px;border:2px solid var(--accent);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
     <span style="flex:1;min-width:180px;font-size:14px">👤 <b>Zamestnanecký účet${staffNameOf(tableId) ? ' – ' + esc(staffNameOf(tableId)) : ''}</b><br><small class="muted">${staffDiscText()} · nepočíta sa do tržby</small></span>
     <button class="btn ghost" style="width:auto;padding:6px 12px" onclick="setStaffTable('${tableId}',false)">Zrušiť</button></div>` : '';
-  $('#app').innerHTML = readyBanner() + staffBanner + tempBanner + barBanner + tableTicketsInfo(tableId) + lay.order.filter(k => !lay.hidden.has(k)).map(k => blocks[k] || '').join('') + modal;
+  $('#app').innerHTML = readyBanner() + staffBanner + tempBanner + barBanner + tableTicketsInfo(tableId) + retHint(tableId) + lay.order.filter(k => !lay.hidden.has(k)).map(k => blocks[k] || '').join('') + modal + paidOverlay();
   if (S.menu.length) { renderItems(); renderFavs(); }
   renderCart();
 }
@@ -4867,7 +4879,7 @@ function draftNews(id, t) {
   const mine = o => ownOrd.has(o.id) && (o.addedAt || 0) <= ownOrd.get(o.id);   // naše; cudzie ➕ k nej po našom zápise už nie
   return {
     news: S.orders.filter(o => o.status !== 'zaplatena' && (o.paidIn ? o.dest === id : o.tableId === id) && when(o) > t && !mine(o)).sort((a, b) => when(a) - when(b)),
-    paid: S.orders.filter(o => o.status === 'zaplatena' && o.tableId === id && (o.paidAt || 0) > t && !ownOrd.has(o.id))
+    paid: S.orders.filter(o => o.status === 'zaplatena' && !o.ret && o.tableId === id && (o.paidAt || 0) > t && !ownOrd.has(o.id))
   };
 }
 // pri otvorení stola: nie je rozpísaná od predošlých hostí, nebola medzitým poslaná inde, nepatrí k účtu, ktorý presunuli?
@@ -5430,7 +5442,7 @@ function renderBill() {
   const selTotal = rows.reduce((s, r) => s + r.price * (billSel[r.name + '|' + r.price] || 0), 0);
   const anySel = selTotal > 0;
   const lgLeft = lgOnTable().reduce((s, i) => s + (i.qty | 0), 0);
-  $('#app').innerHTML = `${lgLeft ? `<div class="card" style="border:2px solid var(--warn);margin-bottom:10px">
+  $('#app').innerHTML = `${retHint(tableId)}${lgLeft ? `<div class="card" style="border:2px solid var(--warn);margin-bottom:10px">
       <b>🎯 Laser game ešte nie je rozdelený</b>
       <p class="muted" style="margin:4px 0 8px">${lgLeft} ${lgLeft === 1 ? 'vstup' : lgLeft < 5 ? 'vstupy' : 'vstupov'} sa zatiaľ počíta ako dospelí. Rozdeľ, koľko hrali deti, študenti a dospelí – suma sa prepočíta.</p>
       <button class="btn" onclick="openLaserSplit()">🎯 Rozdeliť dospelí / študenti / deti</button></div>` : ''}
@@ -5458,7 +5470,8 @@ function renderBill() {
       <button class="btn ${anySel ? 'ok' : 'ghost'}" onclick="payItems()" ${anySel ? '' : 'disabled'}>Zaplatiť vybrané · ${eur(selTotal)}</button>
       ${anySel ? `<button class="btn ghost" onclick="billSel={};render()">Vynulovať výber</button>` : ''}
     </div>` : '<div class="empty">Stôl nemá žiadne otvorené objednávky.</div>'}
-    <button class="btn ghost" style="margin-top:14px" onclick="view='order';render()">Späť na objednávanie</button>`;
+    <button class="btn ghost" style="margin-top:14px" onclick="view='order';render()">Späť na objednávanie</button>
+    ${paidOverlay()}`;
 }
 function billTap(k, max) { if ((billSel[k] || 0) >= max) return; billSel[k] = (billSel[k] || 0) + 1; render(); }
 function billMinus(k) { billSel[k] = Math.max(0, (billSel[k] || 0) - 1); render(); }
@@ -5652,8 +5665,11 @@ function oldTicketsBlock() {
 // (2026-10-30) 💶 detail zaplateného účtu – ťuknutím na platbu (Uzávierka, História) sa otvorí veľký prehľad
 // položiek, nech sa to dá ľahko prepísať do pokladne; ‹ › prechádza platby toho dňa po poradí.
 let paidViewId = null, paidViewList = [], uzPaidIds = [], histPaidIds = [];
-function openPaid(id, ids) { paidViewId = id; paidViewList = ids || []; render(); }
-function closePaid() { paidViewId = null; render(); }
+// (2026-12-06b) ↺ Vrátiť účet: retPick = id platby s otvoreným výberom stola, delRetPick = kľúč záznamu v 🗑 Zmazaných
+let retPick = null, retBusy = false, delRetPick = null, delRetBusy = false;
+const RET_WIN = 10 * 60000;   // čašník vráti svoju platbu do 10 min, vedúci kedykoľvek
+function openPaid(id, ids) { paidViewId = id; paidViewList = ids || []; retPick = null; render(); }
+function closePaid() { paidViewId = null; retPick = null; render(); }
 // rovnaké položky (názov + cena + poznámka) spolu
 function paidRows(o) {
   const rows = [];
@@ -5666,7 +5682,7 @@ function paidRows(o) {
 // účet potom ráta v tom sektore („z toho 📍 …“, prehľad sektora, CSV), nie podľa stola. Zaplatené smie meniť len vedúci (aj pravidlá).
 let paidSecSaving = false;
 function paidSecHtml(o) {
-  if (!isManager || o.status !== 'zaplatena') return '';
+  if (!isManager || o.status !== 'zaplatena' || o.ret) return '';
   const secs = uzSectors(), byTable = o.sec ? null : secs.find(s => inSector(o, s));
   return `<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)">
     <div class="muted" style="font-size:13px;margin-bottom:6px">📍 Sektor tohto účtu: ${o.sec ? `<b>${esc(o.sec)}</b>` : byTable ? `podľa stola <b>${esc(byTable.n)}</b>` : 'žiadny'} – ťukni, kam patrí</div>
@@ -5676,7 +5692,7 @@ function paidSecHtml(o) {
 }
 async function setPaidSec(n) {
   const o = paidViewId && S.orders.find(x => x.id === paidViewId);
-  if (!o || !isManager || o.status !== 'zaplatena' || paidSecSaving || (o.sec || '') === n) return;
+  if (!o || !isManager || o.status !== 'zaplatena' || o.ret || paidSecSaving || (o.sec || '') === n) return;
   paidSecSaving = true;
   try { await db.ref('orders/' + o.id + '/sec').set(n || null); toast(n ? `📍 #${o.no} → ${n} ✓` : `📍 #${o.no} – bez sektora ✓`); }
   catch (e) { toast('Nepodarilo sa uložiť – zaplatené smie meniť len vedúci'); }
@@ -5696,7 +5712,7 @@ function paidOverlay() {
   const o = paidViewId && S.orders.find(x => x.id === paidViewId);
   if (!o) { paidViewId = null; return ''; }
   const i = paidViewList.indexOf(o.id), prev = i > 0 ? paidViewList[i - 1] : null, next = i >= 0 && i < paidViewList.length - 1 ? paidViewList[i + 1] : null;
-  const rows = paidRows(o);
+  const rows = paidRows({ items: retItemsOf(o) });   // (2026-12-06b) ↺ vrátená platba: položky ostali v ri
   const d = new Date(o.paidAt), tm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const nav = (id, txt) => id ? `<button class="btn ghost" style="width:auto;padding:8px 14px" onclick="openPaid('${id}',paidViewList)">${txt}</button>` : `<button class="btn ghost" style="width:auto;padding:8px 14px;visibility:hidden">${txt}</button>`;
   return `<div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:14px 10px 40px" onclick="if(event.target===this)closePaid()">
@@ -5705,16 +5721,327 @@ function paidOverlay() {
         <div><div style="font-size:20px;font-weight:800">${esc(o.tableName)}${o.sec ? ' · 📍 ' + esc(o.sec) : ''}${o.guest ? ' · 👤 ' + esc(o.guest) : ''}</div>
           <div class="muted">💶 zaplatené ${tm}${o.upfront ? ' hneď pri objednaní' : ''} · #${o.no}${o.waiter ? ' · ' + esc(o.waiter) : ''}${o.staff ? ' · 👤 zamestnanec' + (o.staffName ? ' ' + esc(o.staffName) : '') + ' (mimo tržby)' : ''}</div></div>
         <button class="btn ghost" style="width:auto;padding:6px 12px" onclick="closePaid()">✕</button></div>
+      ${retInfoHtml(o)}
       <div style="margin-top:10px">${rows.map(r => `<div class="row" style="justify-content:space-between;align-items:baseline;gap:10px;padding:9px 0;border-top:1px solid var(--line)">
         <div style="flex:1;min-width:0;font-size:18px"><b style="font-size:22px">${r.qty}×</b> ${esc(r.name)}
           <div class="muted" style="font-size:13px">${eur(r.price)} / ks${r.origPrice != null && r.origPrice !== r.price ? ` <s>${eur(r.origPrice)}</s> zľava` : ''}${r.note ? ' · 📝 ' + esc(r.note) : ''}</div></div>
         <b style="font-size:18px;white-space:nowrap">${eur(r.price * r.qty)}</b></div>`).join('')}</div>
-      <div class="total" style="border-top:2px solid var(--ink);padding-top:10px;margin-top:4px;font-size:22px"><b>Spolu</b><b>${eur(sumOrders([o]))}</b></div>
+      <div class="total" style="border-top:2px solid var(--ink);padding-top:10px;margin-top:4px;font-size:22px"><b>Spolu</b><b>${o.ret ? `<s>${eur(retSum(o))}</s>` : eur(sumOrders([o]))}</b></div>
+      ${retSplitHtml(o)}
       ${paidSecHtml(o)}
+      ${retBlock(o)}
       ${paidViewList.length > 1 ? `<div class="row" style="justify-content:space-between;margin-top:12px">${nav(prev, '‹ Predošlá')}<span class="muted" style="align-self:center">${i + 1} / ${paidViewList.length}</span>${nav(next, 'Ďalšia ›')}</div>` : ''}
     </div></div>`;
 }
 document.addEventListener('keydown', e => { if (paidViewId && e.key === 'Escape') closePaid(); });
+// ---------- ↺ Vrátiť účet (2026-12-06b) ----------
+// Majiteľ 6.12.2026: keď niekto omylom dá „zaplatené“ alebo „rozdeliť účet“, nech vidno, čo na účte bolo, a ťuknutím sa účet
+// vráti späť na stôl. Platba ostane v Histórii / Uzávierke ako „↺ vrátená“ (ret = {by, at, t, n}), jej položky sa presunú do ri –
+// bez items sa nikde nerátajú (ani v staršej verzii appky). Položky idú na stôl ako nová objednávka v stave vydana (rf = id platby,
+// bar ich znova nerobí); 💶 lístky z baru k platbe sa vrátia na stôl ako pri ticketBack. Všetko jedným zápisom (db.ref().update):
+// keď platbu medzitým vrátil / zmazal niekto iný, nezapíše sa nič. Čašník (zariadenie) vráti len svoju platbu do 10 min
+// (pravidlá: do 12 min a len raz – ret.n), vedúci kedykoľvek. 🗑 Zmazané (vedúci): nezaplatená objednávka má v zázname od
+// (celé dáta) → ↺ Vrátiť ju dá na stôl (rs = kto, kedy, kam); cg = spoločný kľúč celého zmazaného účtu stola (vráti sa naraz).
+function retArr(v) { return Array.isArray(v) ? v.filter(Boolean) : v && typeof v === 'object' ? Object.values(v).filter(Boolean) : []; }
+function retItemsOf(o) { return o.ret ? retArr(o.ri) : (o.items || []); }
+function retSum(o) { return retItemsOf(o).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0); }
+function retPill(o) { return o.ret ? ` <span class="pill" style="background:var(--line)">↺ vrátená na ${esc(o.ret.t || 'stôl')}</span>` : ''; }
+function retHM(t) { const d = new Date(t || 0); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+function retTbl(id) { return id ? S.tables.find(x => x.id === id) || null : null; }
+function retStaff(o) { return o && o.staff ? str(o.staffName || '', 40) : false; }   // false = bežný účet, inak meno zamestnanca
+function retKey(i) { return String(i.name ?? '') + '|' + (Number(i.price) || 0); }
+// položka späť na účet: kópia so všetkými údajmi (lg, zľava, at…), bez stavu baru (plus); Firebase nesmie dostať undefined
+function retItem(it, o) {
+  let r; try { r = JSON.parse(JSON.stringify(it || {})); } catch (e) { r = null; }
+  if (!r || typeof r !== 'object' || Array.isArray(r)) r = {};
+  delete r.plus; delete r.ready;
+  Object.keys(r).forEach(k => { if (r[k] === null) delete r[k]; });
+  r.name = String(r.name ?? ''); r.price = Number(r.price) || 0; r.qty = Math.round(Number(r.qty) || 0); r.note = String(r.note ?? '');
+  if (typeof r.at !== 'number') { if (o && typeof o.createdAt === 'number') r.at = o.createdAt; else delete r.at; }
+  return r;
+}
+// 🗑 zmazaná nezaplatená objednávka – čo treba, aby sa dala vrátiť na stôl
+function retOd(o) {
+  const od = { tableName: str(o.tableName, 40), items: (o.items || []).map(it => retItem(it, o)).filter(i => i.qty > 0), status: str(o.status, 20), waiter: str(o.waiter, 30), no: Number(o.no) || 0 };
+  if (o.tableId) od.tableId = String(o.tableId);
+  if (typeof o.createdAt === 'number') od.createdAt = o.createdAt;
+  if (o.note) od.note = String(o.note);
+  const g = o.tableId ? guestOf(o.tableId) : ''; if (g) od.guest = str(g, 40);
+  if (o.tableId && isStaffTable(o.tableId)) { od.staff = true; od.staffName = str(staffNameOf(o.tableId) || '', 40); }
+  return od;
+}
+// všetky časti jednej platby: ➗ podiely rozdeleného účtu (sp) alebo 🌙 platba v dvoch častiach (pg)
+function retGroup(p) {
+  const k = p.sp ? 'sp' : p.pg ? 'pg' : '';
+  if (!k) return [p];
+  const g = S.orders.filter(x => x.status === 'zaplatena' && x[k] === p[k]);
+  if (!g.some(x => x.id === p.id)) g.push(p);
+  return g;
+}
+// prečo sa platba vrátiť nedá ('' = dá sa)
+function retWhyNot(p, g) {
+  if (!p.tableId) return 'Platba nebola na stole (rýchla platba / zaplatené hneď bez stola) – vrátiť sa nedá.';
+  if (isSplitPart(p) && !p.sp) return 'Toto rozdelenie urobila staršia verzia appky – nevie, čo bolo na účte, vrátiť sa nedá.';
+  if (p.sp && !g.some(x => retArr(x.si).length)) return 'Pri tomto rozdelení chýba zoznam položiek – vrátiť sa nedá.';
+  if (!isManager) {
+    const me = str(store.get('waiter', ''), 30), t0 = Math.min(...g.map(x => x.paidAt || 0));
+    if (!p.waiter || p.waiter !== me || now() - t0 > RET_WIN) return `Vrátiť môže vedúci${p.waiter ? ' alebo ' + p.waiter + ' do 10 min po zaplatení' : ''}.`;
+  }
+  return '';
+}
+// smie ísť účet na stôl t? bežný nie na zamestnanecký stôl; zamestnanecký (sn = meno) na jeho stôl alebo na voľný
+function retTableOk(t, sn) {
+  if (!t || t.id === PN_ID) return false;
+  if (sn === false) return !isStaffTable(t.id);
+  return isStaffTable(t.id) ? staffNameOf(t.id) === sn : !tableOrders(t.id).length;
+}
+function retTableErr(t, sn) {
+  if (sn === false) return `${t.name} je zamestnanecký účet – vyber iný stôl.`;
+  return isStaffTable(t.id) ? `${t.name} je zamestnanecký účet ${staffNameOf(t.id) || 'niekoho iného'} – vyber voľný stôl.` : `Na ${t.name} je účet iných hostí – zamestnanecký účet vráť na voľný stôl.`;
+}
+// čo presne sa vráti na stôl tid: platba (aj všetky jej časti), položky, 💶 lístky z baru; err = prečo nie
+function retState(pid, tid) {
+  const p = S.orders.find(x => x.id === pid);
+  if (!p || p.status !== 'zaplatena') return { err: 'Platba už neexistuje.' };
+  if (p.ret) return { err: `Platba #${p.no} už bola vrátená na stôl.` };
+  const g = retGroup(p);
+  if (g.some(x => x.ret)) return { err: 'Časť tejto platby už bola vrátená na stôl.' };
+  const why = retWhyNot(p, g); if (why) return { err: why };
+  const t = retTbl(tid); if (!t) return { err: 'Stôl už neexistuje – vyber iný.' };
+  const sn = retStaff(p);
+  if (!retTableOk(t, sn)) return { err: retTableErr(t, sn) };
+  const ids = g.map(x => x.id);
+  const tks = S.orders.filter(o => isTicket(o) && ids.includes(o.paidIn));
+  // ➗ rozdelený účet: položky zo si (podiely sú len „Podiel účtu“), inak položky platby (všetkých jej častí)
+  const src = p.sp ? retArr((g.find(x => retArr(x.si).length) || {}).si).map(i => [i, null]) : g.flatMap(x => x.items.map(i => [i, x]));
+  // 💶 lístky z baru sú v platbe tiež – na stôl idú samy (ako objednávka), z položiek sa odrátajú
+  const left = {};
+  tks.forEach(o => (o.items || []).forEach(i => { const k = retKey(i); left[k] = (left[k] || 0) + (Math.round(Number(i.qty)) || 0); }));
+  const items = [];
+  src.forEach(([i, x]) => {
+    const r = retItem(i, x), k = retKey(r), take = Math.min(left[k] || 0, r.qty);
+    if (take > 0) left[k] -= take;
+    if (r.qty - take > 0) items.push({ ...r, qty: r.qty - take });
+  });
+  if (!items.length && !tks.length) return { err: 'Nie je čo vrátiť.' };
+  const os = tableOrders(t.id);
+  const sig = JSON.stringify([ids, g.map(x => [x.id, !!x.ret, x.items.length]), items, tks.map(o => [o.id, o.status, o.paidIn, o.dest || '', (o.items || []).length]), t.id, t.name, os.map(o => o.id), isStaffTable(t.id)]);
+  return { p, g, t, sn, tks, items, os, sig };
+}
+function retOpenTxt(t, os) {
+  return `⚠ Na ${t.name} je už otvorený účet ${eur(sumOrders(os))}${guestOf(t.id) ? ' (👤 ' + guestOf(t.id) + ')' : ''}${isStaffTable(t.id) ? ' – 👤 zamestnanec ' + staffNameOf(t.id) : ''} – vrátené sa k nemu pripočíta.`;
+}
+function retRowsTxt(items) {
+  const rows = paidRows({ items }), L = [];
+  rows.slice(0, 25).forEach(r => L.push(`  ${r.qty}× ${r.name}${r.note ? ' (' + r.note + ')' : ''} – ${eur(r.price * r.qty)}`));
+  if (rows.length > 25) L.push(`  … a ďalšie (${rows.length - 25})`);
+  L.push(`Spolu ${eur(rows.reduce((s, r) => s + r.price * r.qty, 0))}`);
+  return L;
+}
+function retAskTxt(st) {
+  const { p, g, t, tks, items, os } = st;
+  const L = [`↺ Vrátiť účet #${p.no} (${p.tableName || '?'}) späť na ${t.name}?`,
+    `Zaplatené ${retHM(p.paidAt)}${p.waiter ? ' · ' + p.waiter : ''} · ${eur(sumOrders(g))}${p.staff ? ' · 👤 zamestnanec' : ''}`];
+  if (p.sp) {
+    const m = /\((\d+)\/(\d+)\)\s*$/.exec((p.items[0] || {}).name || ''), N = m ? +m[2] : g.length;
+    L.push(`➗ Rozdelený účet – vrátia sa všetky podiely naraz (${g.length}${g.length < N ? ' z ' + N + ', ostatné už zmazali' : ''}).`);
+  } else if (g.length > 1) L.push(`🌙 Platba je v ${g.length} častiach – vrátia sa naraz.`);
+  L.push('', 'Na účet stola pôjde:', ...retRowsTxt([...items, ...tks.flatMap(o => (o.items || []).map(i => retItem(i, o)))]));
+  if (tks.length) {
+    const bar = tks.filter(o => o.status !== 'vydana' && !tkOld(o)).length, old = tks.filter(o => tkOld(o)).length;
+    L.push('', `💶 Objednávky z baru (${tks.length}) idú tiež na účet${bar ? ` – ${bar} ešte na bare, bar ich robí ďalej` : ''}${old ? ` · 🕘 ${old} staršie ako 3 h → ako vydané` : ''}.`);
+  }
+  if (os.length) L.push('', retOpenTxt(t, os));
+  const dk = orderDayKey(p);
+  if (dk !== (bizDay || bizTodayISO())) L.push('', `📅 Platba je z ${fmtDay(parseISODate(dk))}${p.staff ? '.' : ' – z tržby toho dňa zmizne (Uzávierka / Výplaty toho dňa sa zmenia).'}`);
+  L.push('', 'Platba ostane v Histórii ako ↺ vrátená, do tržby sa rátať nebude.');
+  return L.join('\n');
+}
+// potvrdenie → znova prepočítať (Firebase udalosti počas confirm) → zapísať len to isté, čo človek videl
+async function retAsk(pid, tid) {
+  if (retBusy) return;
+  if (payBusy || paidNowSaving) return toast(PAY_BUSY_TXT);
+  if (!isOnline) return toast('Bez internetu sa účet vrátiť nedá – skús o chvíľu.');
+  retBusy = true;
+  try {
+    let pre = '';
+    for (let k = 0; k < 3; k++) {
+      const st = retState(pid, tid);
+      if (st.err) { toast(st.err); return; }
+      if (!confirm(pre + retAskTxt(st))) return;
+      await new Promise(r => setTimeout(r, 0));
+      const st2 = retState(pid, tid);
+      if (!st2.err && st2.sig === st.sig) return await retWrite(st2);
+      pre = '⚠ Medzitým sa to zmenilo – skontroluj znova:\n\n';
+    }
+    toast('Účet sa stále mení – skús o chvíľu znova.');
+  } finally { retBusy = false; render(); }
+}
+async function retWrite(st) {
+  const { p, g, t, sn, tks, items } = st;
+  if (!isOnline) { toast('Bez internetu sa účet vrátiť nedá – skús o chvíľu.'); return; }
+  const at = now(), who = isManager ? 'Vedúci' : (store.get('waiter', '') || 'neznámy');
+  const n = Math.random().toString(36).slice(2, 10) + at.toString(36), u = {};
+  g.forEach(x => {
+    u['orders/' + x.id + '/ret'] = { by: str(who, 60), at, t: str(t.name, 40), n };
+    u['orders/' + x.id + '/ri'] = JSON.parse(JSON.stringify(x.items || []));
+    u['orders/' + x.id + '/items'] = null;
+  });
+  if (items.length) {
+    const ats = items.map(i => i.at).filter(v => typeof v === 'number');
+    u['orders/' + db.ref('orders').push().key] = { no: Number(p.no) || 0, tableId: t.id, tableName: t.name, waiter: str(p.waiter || '', 30), note: '', items, status: 'vydana',
+      createdAt: ats.length ? Math.min(...ats) : (p.paidAt || at), vydanaAt: at, rf: p.id, ...(sn !== false ? { staff: true } : {}) };
+  }
+  // 💶 lístky z baru: na účet stola ako pri ticketBack (🕘 staršie ako 3 h ako vydané)
+  tks.forEach(o => {
+    const b = 'orders/' + o.id + '/';
+    u[b + 'paidIn'] = null; u[b + 'dest'] = null; u[b + 'guest'] = null; u[b + 'part'] = null; u[b + 'staff'] = sn !== false ? true : null;
+    u[b + 'tableId'] = t.id; u[b + 'tableName'] = t.name;
+    if (tkOld(o)) { u[b + 'status'] = 'vydana'; u[b + 'vydanaAt'] = at; if (!o.hotovaAt) u[b + 'hotovaAt'] = at; }
+  });
+  const empty = !tableOrders(t.id).length;
+  if (sn !== false && !isStaffTable(t.id)) u['meta/staffTables/' + t.id] = { n: sn, t: at };
+  if (p.guest && !guestOf(t.id) && empty) u['meta/guests/' + t.id] = { n: str(p.guest, 40), t: at };
+  try { await db.ref().update(u); }
+  catch (e) { console.warn('↺ vrátiť účet', e); toast(isManager ? 'Nepodarilo sa – medzitým sa to zmenilo alebo to vrátil niekto iný. Skús znova.' : 'Nepodarilo sa – medzitým sa to zmenilo, vrátil to niekto iný alebo už prešlo 10 min. Skús znova, inak zavolaj vedúceho.'); return; }
+  retPick = null; movePickGroup = null; paidViewId = null;
+  toast(`↺ Účet #${p.no} je späť na ${t.name} ✓`);
+}
+function retInfoHtml(o) {
+  if (!o.ret) return '';
+  const r = o.ret, d = new Date(r.at || 0), other = d.toDateString() !== new Date(o.paidAt || 0).toDateString();
+  return `<div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--line)"><b>↺ Vrátená na stôl ${esc(r.t || '?')}</b> – ${esc(r.by || '?')}, ${retHM(r.at)}${other ? ` ${d.getDate()}.${d.getMonth() + 1}.` : ''}
+        <div class="muted" style="font-size:13px;margin-top:2px">Nepočíta sa do tržby ani do %. Položky išli späť na účet stola.</div></div>`;
+}
+// ➗ rozdelený účet: čo na ňom bolo (si) – vidno pri každom podiele
+function retSplitHtml(o) {
+  if (!o.sp) return '';
+  const src = retArr((retGroup(o).find(x => retArr(x.si).length) || o).si);
+  if (!src.length) return '';
+  const rows = paidRows({ items: src.map(i => retItem(i, null)) }), tot = rows.reduce((s, r) => s + r.price * r.qty, 0);
+  return `<details style="margin-top:12px"${o.ret ? '' : ' open'}><summary style="cursor:pointer;font-weight:700">🧾 Čo bolo na rozdelenom účte (celý účet ${eur(tot)})</summary>
+        ${rows.map(r => `<div class="row" style="justify-content:space-between;align-items:baseline;gap:10px;padding:7px 0;border-top:1px solid var(--line)">
+          <div style="flex:1;min-width:0"><b>${r.qty}×</b> ${esc(r.name)}${r.note ? `<div class="muted" style="font-size:13px">📝 ${esc(r.note)}</div>` : ''}</div>
+          <b style="white-space:nowrap">${eur(r.price * r.qty)}</b></div>`).join('')}</details>`;
+}
+// tlačidlo ↺ Vrátiť účet v detaile platby (alebo prečo sa nedá)
+function retBlock(o) {
+  if (o.status !== 'zaplatena' || o.ret || !o.tableId) return '';
+  const g = retGroup(o);
+  if (g.some(x => x.ret)) return '';
+  const box = h => `<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)">${h}</div>`;
+  const why = retWhyNot(o, g);
+  if (why) return box(`<div class="muted" style="font-size:13px">↺ ${esc(why)}</div>`);
+  const sn = retStaff(o), t0 = retTbl(o.tableId), def = retTableOk(t0, sn) ? t0 : null;
+  const left = isManager ? '' : ` (ešte ${Math.max(1, Math.ceil((RET_WIN - (now() - Math.min(...g.map(x => x.paidAt || 0)))) / 60000))} min)`;
+  if (retPick === o.id) return box(`<b>↺ Na ktorý stôl vrátiť účet #${o.no}?</b>
+      ${tablePickHtml(visibleTables(o.tableId).filter(t => retTableOk(t, sn)), o.tableId, 'pickRetTable')}
+      <button class="btn ghost" style="margin-top:8px" onclick="retPick=null;render()">Zrušiť</button>`);
+  return box(`<div style="display:grid;gap:8px">${def
+      ? `<button class="btn" style="background:var(--warn)" onclick="retAsk('${o.id}','${def.id}')">↺ Vrátiť účet na ${esc(def.name)}…${left}</button>
+      <button class="btn ghost" onclick="retPickOpen('${o.id}')">↺ Na iný stôl…</button>`
+      : `<button class="btn" style="background:var(--warn)" onclick="retPickOpen('${o.id}')">↺ Vrátiť účet na stôl…${left}</button>`}</div>
+    <div class="muted" style="font-size:13px;margin-top:6px">Omylom zaplatené / rozdelené? Položky pôjdu späť na otvorený účet stola, platba ostane v Histórii ako ↺ vrátená (do tržby sa neráta).</div>`);
+}
+function retPickOpen(id) { retPick = id; movePickGroup = null; render(); }
+function pickRetTable(tid) { if (retPick) retAsk(retPick, tid); }
+// na stole (objednávanie / účet): čerstvo zaplatený účet (do 10 min) – rýchla cesta k ↺ Vrátiť
+function retHint(id) {
+  if (!id || id === PN_ID) return '';
+  const seen = new Set(), out = [];
+  S.orders.filter(o => o.status === 'zaplatena' && !o.ret && o.tableId === id && o.items.length && now() - (o.paidAt || 0) <= RET_WIN)
+    .sort((a, b) => b.paidAt - a.paidAt).forEach(o => {
+      const k = o.sp ? 'sp:' + o.sp : o.pg ? 'pg:' + o.pg : o.id;
+      if (seen.has(k) || out.length >= 3) return;
+      seen.add(k);
+      const g = retGroup(o);
+      if (g.some(x => x.ret) || retWhyNot(o, g)) return;
+      out.push(`<div class="card" style="padding:8px 12px;margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="flex:1;min-width:160px;font-size:14px"><b>↺ Omylom zaplatené?</b> <span class="muted">#${o.no} · ${eur(sumOrders(g))} (${retHM(o.paidAt)})${o.sp ? ' · ➗ rozdelené' : ''}</span></span>
+        <button class="btn ghost" style="width:auto;padding:6px 12px" onclick="openPaid('${o.id}',['${o.id}'])">Pozrieť / ↺ vrátiť</button></div>`);
+    });
+  return out.join('');
+}
+// 🗑 Zmazané (Uzávierka, vedúci): ↺ Vrátiť zmazanú nezaplatenú objednávku (celý zmazaný účet stola naraz) na stôl
+function delRetHtml(r) {
+  if (r.rs) return ` <span class="pill" style="background:var(--line);margin-left:8px;white-space:nowrap">↺ vrátené${r.rs.t ? ' na ' + esc(r.rs.t) : ''} ${retHM(r.rs.at)}</span>`;
+  if (!r.od || r.status === 'zaplatena' || r.status === 'zaplateny-listok' || !retArr(r.od.items).length) return '';
+  return `<button class="btn ghost" style="width:auto;padding:6px 10px;margin-left:8px;white-space:nowrap" onclick="delRetOpen('${r._k}')">↺ Vrátiť</button>`;
+}
+function delRetOpen(k) { delRetPick = delRetPick === k ? null : k; movePickGroup = null; render(); }
+function delRetState(k, tid) {
+  const r = delLog && delLog[k];
+  if (!r) return { err: 'Záznam už neexistuje.' };
+  if (r.rs) return { err: 'Už je vrátené.' };
+  const ok = x => !!(x && x.od && !x.rs && x.status !== 'zaplatena' && x.status !== 'zaplateny-listok' && retArr(x.od.items).length);
+  const recs = (r.cg ? Object.entries(delLog).filter(([, x]) => x && x.cg === r.cg && ok(x)) : [[k, r]].filter(([, x]) => ok(x))).map(([kk, x]) => ({ ...x, _k: kk }));
+  if (!recs.length || !recs.some(x => x._k === k)) return { err: 'Toto sa vrátiť nedá.' };
+  const sr = recs.find(x => x.od.staff), sn = sr ? str(sr.od.staffName || '', 40) : false;
+  const t0 = retTbl(r.od.tableId), def = retTableOk(t0, sn) ? t0 : null;
+  let t = null;
+  if (tid) { t = retTbl(tid); if (!t) return { err: 'Stôl už neexistuje – vyber iný.' }; if (!retTableOk(t, sn)) return { err: retTableErr(t, sn) }; }
+  const items = recs.flatMap(x => retArr(x.od.items).map(i => retItem(i, x.od)).filter(i => i.qty > 0));
+  const os = t ? tableOrders(t.id) : [];
+  const sig = JSON.stringify([recs.map(x => [x._k, !!x.rs]), items, t ? [t.id, t.name, os.map(o => o.id), isStaffTable(t.id)] : null]);
+  return { r, recs, sn, def, t, items, os, sig };
+}
+function delRetPickHtml(r) {
+  const st = delRetState(r._k, null);
+  if (st.err) return `<div class="muted" style="font-size:13px;padding:6px 0 10px">↺ ${esc(st.err)}</div>`;
+  const n = st.recs.length;
+  return `<div style="padding:8px 0 12px;border-bottom:1px solid var(--line)">
+    ${n > 1 ? `<div class="muted" style="font-size:13px;margin-bottom:6px">🗑 Celý zmazaný účet stola – vráti sa naraz (${n} ${n <= 4 ? 'objednávky' : 'objednávok'}).</div>` : ''}
+    ${st.def ? `<button class="btn" style="background:var(--warn)" onclick="delRetAsk('${r._k}','${st.def.id}')">↺ Vrátiť na ${esc(st.def.name)}…</button>
+      <div class="muted" style="font-size:13px;margin:10px 0 0">alebo na iný stôl:</div>` : `<b>↺ Na ktorý stôl to vrátiť?</b>`}
+    ${tablePickHtml(visibleTables(r.od.tableId).filter(t => retTableOk(t, st.sn)), st.def ? st.def.id : null, 'pickDelRetTable')}
+    <button class="btn ghost" style="margin-top:8px" onclick="delRetPick=null;render()">Zrušiť</button></div>`;
+}
+function delRetAskTxt(st) {
+  const { recs, t, items, os } = st, n = recs.length;
+  const L = [`↺ Vrátiť zmazané na ${t.name}?`];
+  if (n > 1) L.push(`🗑 Celý zmazaný účet stola ${recs[0].tableName || ''} – ${n} ${n <= 4 ? 'objednávky' : 'objednávok'} naraz.`);
+  L.push('', ...retRowsTxt(items), '', 'Na účet pôjde ako už vydané – bar to znova robiť nebude.');
+  if (os.length) L.push('', retOpenTxt(t, os));
+  return L.join('\n');
+}
+async function delRetAsk(k, tid) {
+  if (!isManager || delRetBusy) return;
+  if (!isOnline) return toast('Bez internetu sa to vrátiť nedá – skús o chvíľu.');
+  delRetBusy = true;
+  try {
+    let pre = '';
+    for (let i = 0; i < 3; i++) {
+      const st = delRetState(k, tid);
+      if (st.err) { toast(st.err); return; }
+      if (!confirm(pre + delRetAskTxt(st))) return;
+      await new Promise(r => setTimeout(r, 0));
+      const st2 = delRetState(k, tid);
+      if (!st2.err && st2.sig === st.sig) return await delRetWrite(st2);
+      pre = '⚠ Medzitým sa to zmenilo – skontroluj znova:\n\n';
+    }
+    toast('Stále sa to mení – skús o chvíľu znova.');
+  } finally { delRetBusy = false; render(); }
+}
+function pickDelRetTable(tid) { if (delRetPick) delRetAsk(delRetPick, tid); }
+async function delRetWrite(st) {
+  const { recs, t, sn } = st;
+  if (!isOnline) { toast('Bez internetu sa to vrátiť nedá – skús o chvíľu.'); return; }
+  const at = now(), u = {}, rs = { by: 'Vedúci', at, t: str(t.name, 40) };
+  recs.forEach(x => {
+    u['deletedLog/' + x._k + '/rs'] = rs;
+    const items = retArr(x.od.items).map(i => retItem(i, x.od)).filter(i => i.qty > 0);
+    if (items.length) u['orders/' + db.ref('orders').push().key] = { no: Number(x.od.no || x.no) || 0, tableId: t.id, tableName: t.name, waiter: str(x.od.waiter || '', 30),
+      note: String(x.od.note || ''), items, status: 'vydana', createdAt: typeof x.od.createdAt === 'number' ? x.od.createdAt : (x.deletedAt || at), vydanaAt: at, rd: x._k, ...(sn !== false ? { staff: true } : {}) };
+  });
+  const empty = !tableOrders(t.id).length, gr = recs.find(x => x.od.guest);
+  if (sn !== false && !isStaffTable(t.id)) u['meta/staffTables/' + t.id] = { n: sn, t: at };
+  if (gr && !guestOf(t.id) && empty) u['meta/guests/' + t.id] = { n: str(gr.od.guest, 40), t: at };
+  try { await db.ref().update(u); }
+  catch (e) { console.warn('↺ vrátiť zmazané', e); toast('Nepodarilo sa – medzitým to vrátil niekto iný alebo sa to zmenilo. Skús znova.'); delLog = null; return; }
+  recs.forEach(x => { if (delLog && delLog[x._k]) delLog[x._k] = { ...delLog[x._k], rs }; });
+  delRetPick = null; movePickGroup = null;
+  toast(`↺ Vrátené na ${t.name} ✓`);
+}
 // "↔ Prepísať na iný stôl" pri jednej objednávke (bar, odniesť, účet stola) - zavretý = tlačidlo, otvorený = výber stola
 function moveOrderBlock(o) {
   if (moveOrderId !== o.id) return `<button class="btn ghost" style="width:auto;padding:6px 10px;font-size:13px" onclick="moveOrderId='${o.id}';moveOrderTarget='';movePickGroup=null;render()">↔ Na iný stôl</button>`;
@@ -5814,7 +6141,9 @@ function renderUzavierka() {
   const cats = Object.keys(byCat).sort();
   // (2026-11-07) aj 👤 zamestnanecké platby (so štítkom „mimo tržby“), nech ich vedúci vie zmazať ✕ (napr. omylom 💶 Zaplatené hneď);
   // tržba, počet zaplatených, položky, sektory aj % sa naďalej rátajú len z paid
-  const txns = [...paidAll].sort((a, b) => b.paidAt - a.paidAt);
+  // (2026-12-06b) ↺ vrátené na stôl: medzi platbami prečiarknuté (bez ✕), nerátajú sa nikde
+  const uzRet = S.orders.filter(o => o.status === 'zaplatena' && o.ret && !o.items.length && orderDayKey(o) === uk);
+  const txns = [...paidAll, ...uzRet].sort((a, b) => b.paidAt - a.paidAt);
   uzPaidIds = txns.map(x => x.id);   // poradie pre ‹ › v detaile platby
   const fmtTime = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   const dayKey = `${uzavDate.getFullYear()}-${String(uzavDate.getMonth() + 1).padStart(2, '0')}-${String(uzavDate.getDate()).padStart(2, '0')}`;
@@ -5942,12 +6271,12 @@ function renderUzavierka() {
       cats.length ? cats.map(c => `<h3 style="margin:14px 0 6px;font-size:14px">${esc(c)} <span class="muted" style="font-weight:400">· ${eur(byCat[c].reduce((s, r) => s + r.price * r.qty, 0))}</span></h3>${byCat[c].sort((a, b) => b.qty - a.qty).map(r => `
       <div class="line"><div class="n">${esc(r.name)}<small>${eur(r.price)} / ks</small></div><b>${r.qty}×</b>&nbsp;&nbsp;<span>${eur(r.price * r.qty)}</span></div>`).join('')}`).join('')
       : '<div class="empty" style="padding:16px 0">Za tento deň zatiaľ nič nebolo zaplatené.</div>')}
-    ${txns.length ? uzDetails('pays', `💶 Jednotlivé platby <span class="muted" style="font-weight:400">(${paid.length}${staffPaid.length ? ' + 👤 ' + staffPaid.length : ''})</span>`,
-      `<p class="muted" style="font-size:12px;margin:0 0 6px">Ťukni na platbu = veľký prehľad, čo mali (na prepis do pokladne).</p>` + txns.map(o => `<div class="line" style="align-items:center;cursor:pointer" onclick="if(!event.target.closest('button'))openPaid('${o.id}',uzPaidIds)">
-        <div class="n"><b>${fmtTime(o.paidAt)}</b> · ${esc(o.tableName)}${o.sec ? ' · 📍 ' + esc(o.sec) : ''}${o.guest ? ' · 👤 ' + esc(o.guest) : ''} · #${o.no}${o.upfront ? ' · 💶 hneď' : ''}${o.staff ? ` <span class="pill" style="background:var(--line)">👤 zamestnanec${o.staffName ? ' ' + esc(o.staffName) : ''} · mimo tržby</span>` : ''}
-          <small>${o.items.map(i => `${i.qty}× ${esc(i.name)}`).join(', ')}</small></div>
-        <span>${eur(sumOrders([o]))}</span>
-        ${isManager ? `<button class="btn ghost" style="width:auto;padding:6px 10px;margin-left:8px" onclick="delPaidOrder('${o.id}')">✕</button>` : ''}
+    ${txns.length ? uzDetails('pays', `💶 Jednotlivé platby <span class="muted" style="font-weight:400">(${paid.length}${staffPaid.length ? ' + 👤 ' + staffPaid.length : ''}${uzRet.length ? ' + ↺ ' + uzRet.length : ''})</span>`,
+      `<p class="muted" style="font-size:12px;margin:0 0 6px">Ťukni na platbu = veľký prehľad, čo mali (na prepis do pokladne).</p>` + txns.map(o => `<div class="line" style="align-items:center;cursor:pointer${o.ret ? ';opacity:.6' : ''}" onclick="if(!event.target.closest('button'))openPaid('${o.id}',uzPaidIds)">
+        <div class="n"><b>${fmtTime(o.paidAt)}</b> · ${esc(o.tableName)}${o.sec ? ' · 📍 ' + esc(o.sec) : ''}${o.guest ? ' · 👤 ' + esc(o.guest) : ''} · #${o.no}${o.upfront ? ' · 💶 hneď' : ''}${o.staff ? ` <span class="pill" style="background:var(--line)">👤 zamestnanec${o.staffName ? ' ' + esc(o.staffName) : ''} · mimo tržby</span>` : ''}${retPill(o)}
+          <small>${retItemsOf(o).map(i => `${i.qty}× ${esc(i.name)}`).join(', ')}</small></div>
+        <span>${o.ret ? `<s>${eur(retSum(o))}</s>` : eur(sumOrders([o]))}</span>
+        ${isManager && !o.ret ? `<button class="btn ghost" style="width:auto;padding:6px 10px;margin-left:8px" onclick="delPaidOrder('${o.id}')">✕</button>` : ''}
       </div>`).join('')) : ''}
     ${isManager ? deletedLogBlock(dateKey(uzavDate)) : ''}
     ${paidOverlay()}`;
@@ -6064,13 +6393,13 @@ async function downloadSectorCsv() {
 // Uzávierka (len vedúci): čo sa v daný deň zmazalo - zaplatené platby aj nezaplatené objednávky, kto a kedy
 function deletedLogBlock(day) {
   if (delLog === null) { loadDelLog(); return '<p class="muted" style="font-size:12px;margin-top:22px">Načítavam históriu zmazaných…</p>'; }
-  const rows = Object.values(delLog).filter(r => r && r.day === day).sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+  const rows = Object.entries(delLog).filter(([, r]) => r && r.day === day).map(([k, r]) => ({ ...r, _k: k })).sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
   const fmtT = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   return uzDetails('del', `🗑 Zmazané <span class="muted" style="font-weight:400">(${rows.length})</span>`, rows.length
     ? rows.map(r => `<div class="line" style="align-items:center">
       <div class="n"><b>${fmtT(r.deletedAt)}</b> · zmazal/a <b>${esc(r.by || '?')}</b> · ${esc(r.tableName || '')} · #${esc(String(r.no || ''))}
         <small>${r.status === 'zaplatena' ? (r.staff ? '👤 zaplatený zamestnanecký účet (mimo tržby)' : '💶 zaplatená platba') : r.status === 'zaplateny-listok' ? (r.noPay ? '💶 objednávka z baru, ktorej platbu už predtým zmazali (nie je v tržbe)' : r.staff ? '💶 zaplatená objednávka z baru (zamestnanecký účet, mimo tržby)' : '💶 zaplatená objednávka z baru (peniaze ostali v tržbe)') : '🧾 nezaplatená objednávka'}${r.items ? ' – ' + esc(r.items) : ''}</small></div>
-      <span>${eur(r.total || 0)}</span></div>`).join('')
+      <span>${eur(r.total || 0)}</span>${delRetHtml(r)}</div>${delRetPick === r._k ? delRetPickHtml(r) : ''}`).join('')
     : '<p class="muted" style="font-size:13px;margin:0">V tento deň sa nič nezmazalo.</p>');
 }
 function payDayKey() { return `${uzavDate.getFullYear()}-${String(uzavDate.getMonth() + 1).padStart(2, '0')}-${String(uzavDate.getDate()).padStart(2, '0')}`; }
@@ -6893,8 +7222,11 @@ async function vyCsv() {
 }
 async function delPaidOrder(id) {
   if (!confirm('Zmazať túto platbu z uzávierky? Toto nastálo odstráni záznam.')) return;
+  // (2026-12-06b) najprv spracovať zmeny, ktoré prišli, kým bolo otvorené potvrdenie (napr. platbu medzitým vrátili na stôl)
+  await new Promise(r => setTimeout(r, 0));
   // platbu medzitým zmazal iný vedúci (zoznam sa neprekreslil, napr. kým sa písalo do políčka)
   const pay = S.orders.find(x => x.id === id); if (!pay) { toast('Platba už neexistuje'); render(); return; }
+  if (pay.ret) { toast('Platba už bola vrátená na stôl – v tržbe nie je'); render(); return; }
   // ➗ podiel: lístky z baru patria k celému rozdeleniu – kým ostáva iný podiel, len sa k nemu preložia (otázky až pri poslednom)
   const shareOf = skip => isSplitPart(pay) ? S.orders.find(x => !skip.includes(x.id) && x.status === 'zaplatena' && isSplitPart(x) && x.tableId === pay.tableId && Math.abs((x.paidAt || 0) - (pay.paidAt || 0)) < 15000) || null : null;
   const tks = S.orders.filter(o => isTicket(o) && o.paidIn === id), sib = shareOf([id]);
