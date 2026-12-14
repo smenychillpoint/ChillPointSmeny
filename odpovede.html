@@ -130,10 +130,17 @@
   // (2026-11-05) účty sa presunuli na skutočnú schránku: každý iný účet (staré vedouci@, rezervacia@, bar@, zariadenie@…) už pravidlá nepustia,
   // preto sa pri načítaní odhlási a ďalej to ide ako bez účtu (zariadenie sa prihlási uloženým heslom alebo si ho vypýta na úvode)
   const isOldAccount = u => !!u && ![MANAGER_EMAIL, DEVICE_EMAIL].includes((u.email || '').toLowerCase());
+  const BAD_PW = /wrong-password|invalid-credential|invalid-login|user-not-found|user-disabled|invalid-email/;   // (2026-12-08) ako na úvode
   const LIM = { title: 80, when: 300, text: 6000, mail: 20000, val: 300 };
 
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // (2026-12-08) reťazec z dát ako argument v onclick="fn(${jsArg(x)})" – bez úvodzoviek okolo; JSON + esc → nedá sa z neho „vyskočiť“
+  const jsArg = v => esc(JSON.stringify(v == null ? '' : String(v)));
+  // (2026-12-08b) šablónu vie pri odpAll zapísať aj zariadenie: kľúč „__proto__“ / „constructor“ a [constructor], [toString]…
+  // v texte nesmú siahnuť do Object.prototype → šablóny aj vyplnené políčka sú v objektoch bez prototypu
+  const hasOwn = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+  const noProto = () => Object.create(null);
   const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
   function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
   const blurNow = () => { try { document.activeElement && document.activeElement.blur(); } catch (e) {} };
@@ -141,11 +148,12 @@
   const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
   let authReady = false, isMgr = false, authUser = null, hubAccess = null;
+  let devErr = '';   // (2026-12-08) prečo sa zariadenie neprihlásilo uloženým heslom: 'bad' = heslo už neplatí, 'net' = iná chyba (internet)
   let tpls = {}, loaded = false, loadErr = '';
   const VIEWS = ['reply', 'tpl', 'set'];
   let view = VIEWS.includes(ls.get('cp_odpView')) ? ls.get('cp_odpView') : 'reply';
   // rozpísané veci držíme v premenných (nie v DOM) → živé prekreslenie ich nevymaže
-  let mail = '', pickId = '', vals = {}, guess = {};
+  let mail = '', pickId = '', vals = noProto(), guess = noProto();
   let tf = null;          // formulár šablóny {id?, title, when, text}
   let busyAct = false;
 
@@ -168,8 +176,10 @@
   }
   function setView(v) { blurNow(); view = v; ls.set('cp_odpView', v); render(); }
 
-  const tplList = () => Object.entries(tpls || {}).map(([id, t]) => ({ id, ...t })).filter(t => t && typeof t.text === 'string' && t.text.trim())
-    .sort((a, b) => (a.title || '').localeCompare(b.title || '', 'sk'));
+  // (2026-12-08) kľúč z Firebase AŽ ZA údajmi – vnútorné pole „id“ ho nesmie prepísať; String() = zlý typ názvu nezhodí zoznam
+  // (2026-12-08b) ukáže sa aj šablóna s textom len z medzier (appka takú neuloží, zariadenie áno) – vedúci ju uvidí a zmaže
+  const tplList = () => Object.entries(tpls || {}).map(([id, t]) => ({ ...t, id })).filter(t => t && typeof t.text === 'string')
+    .sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'sk'));
 
   // ---- miesta na doplnenie: [MENO], [POČET DETÍ]… (v poradí, ako sú v texte, každé raz) ----
   const PH = /\[([^\[\]\n]{1,40})\]/g;
@@ -197,7 +207,7 @@
     const list = tplList();
     if (!mail.trim()) return list.map(t => ({ ...t, sc: 0 }));
     const ms = stems(mail);
-    return list.map(t => ({ ...t, sc: scoreTpl(t, ms) })).sort((a, b) => b.sc - a.sc || (a.title || '').localeCompare(b.title || '', 'sk'));
+    return list.map(t => ({ ...t, sc: scoreTpl(t, ms) })).sort((a, b) => b.sc - a.sc || String(a.title || '').localeCompare(String(b.title || ''), 'sk'));
   }
 
   // ---- predvyplnenie z e-mailu (len návrh – zamestnanec skontroluje) ----
@@ -231,12 +241,13 @@
     if (/\bmeno\b/.test(k) && !/skupin|skol|firm|oslav/.test(k)) return g.first && g.last && !fieldsOfPicked().some(f => /priezv/.test(norm(f))) ? g.first + ' ' + g.last : g.first;
     return '';
   }
-  const pickedTpl = () => pickId && tpls[pickId] ? { id: pickId, ...tpls[pickId] } : null;
+  const tplOf = id => id && hasOwn(tpls, id) && tpls[id] ? tpls[id] : null;
+  const pickedTpl = () => { const t = tplOf(pickId); return t ? { ...t, id: pickId } : null; };
   const fieldsOfPicked = () => { const t = pickedTpl(); return t ? fieldsOf(t.text) : []; };
   function pickTpl(id) {
     blurNow();
     readMail();
-    pickId = id; vals = {}; guess = {};
+    pickId = id; vals = noProto(); guess = noProto();
     const g = guessFrom(mail);
     fieldsOfPicked().forEach(f => { const v = guessFor(f, g); if (v) { vals[f] = v; guess[f] = true; } });
     render();
@@ -259,11 +270,11 @@
     try { await navigator.clipboard.writeText(t); toast('Skopírované 📋 – vlož do e-mailu'); }
     catch (e) { const a = $('outTx'); if (a) { a.removeAttribute('readonly'); a.focus(); a.select(); try { document.execCommand('copy'); toast('Skopírované 📋'); } catch (x) { toast('Označ text a skopíruj ručne.'); } a.setAttribute('readonly', ''); } }
   }
-  function clearReply() { blurNow(); mail = ''; pickId = ''; vals = {}; guess = {}; render(); window.scrollTo({ top: 0 }); }
+  function clearReply() { blurNow(); mail = ''; pickId = ''; vals = noProto(); guess = noProto(); render(); window.scrollTo({ top: 0 }); }
 
   // ---- 📚 šablóny ----
   function openTpl(id) {
-    const t = id ? tpls[id] : null;
+    const t = tplOf(id);
     blurNow();
     tf = { id: id || '', title: t ? t.title || '' : '', when: t ? t.when || '' : '', text: t ? t.text || '' : '', err: '' };
     render();
@@ -277,7 +288,7 @@
     if (!text) { tf.err = 'Vlož text odpovede.'; return render(); }
     if (busyAct) return; busyAct = true;
     const db = firebase.database(), now = Date.now();
-    const old = tf.id ? tpls[tf.id] || {} : {};
+    const old = tplOf(tf.id) || {};
     const doc = { title, text, by: whoAmI().slice(0, 60), createdAt: old.createdAt || now, updatedAt: now, ...(when ? { when } : {}) };
     try {
       if (tf.id) await db.ref('ai/templates/' + tf.id).set(doc);
@@ -302,7 +313,7 @@
       ${mail.trim() ? '' : '<p class="hint" style="margin:0">Alebo rovno vyber odpoveď nižšie.</p>'}</div>
       <div class="card"><p class="step">2 · Vyber odpoveď</p><div class="picks">
       ${list.map(x => { const sug = top && x.sc === top;
-        return `<button class="pk ${sug ? 'sug' : ''} ${pickId === x.id ? 'on' : ''}" onclick="pickTpl('${x.id}')"><span class="tx">${esc(x.title || 'Bez názvu')}${x.when ? `<small>${esc(x.when)}</small>` : ''}</span>${sug ? '<span class="tag">⭐ sedí</span>' : ''}</button>`; }).join('')}
+        return `<button class="pk ${sug ? 'sug' : ''} ${pickId === x.id ? 'on' : ''}" onclick="pickTpl(${jsArg(x.id)})"><span class="tx">${esc(x.title || 'Bez názvu')}${x.when ? `<small>${esc(x.when)}</small>` : ''}</span>${sug ? '<span class="tag">⭐ sedí</span>' : ''}</button>`; }).join('')}
       </div></div>`;
     if (t) {
       const fs = fieldsOf(t.text), miss = fs.filter(x => !(vals[x] || '').trim());
@@ -326,7 +337,7 @@
     const list = tplList();
     return `<div class="card"><p class="hint" style="margin:0 0 10px">Šablóny sú vaše hotové odpovede (detská oslava, potvrdenie rezervácie, obsadený termín, škola/firma, zrušenie…). Miesta, ktoré sa pri každom zákazníkovi menia, napíš do hranatých zátvoriek, napr. <b>[MENO]</b>, <b>[POČET DETÍ]</b>, <b>[DÁTUM]</b>, <b>[ČAS]</b> – pri odpovedaní sa pri nich ukážu políčka. Rovnaký názov v zátvorke = vyplní sa naraz na všetkých miestach.</p>
         <button class="btn" onclick="openTpl()">➕ Nová šablóna</button></div>
-      ${list.length ? list.map(t => { const fs = fieldsOf(t.text); return `<div class="card tp" onclick="openTpl('${t.id}')"><h3>${esc(t.title || 'Bez názvu')}</h3>
+      ${list.length ? list.map(t => { const fs = fieldsOf(t.text); return `<div class="card tp" onclick="openTpl(${jsArg(t.id)})"><h3>${esc(t.title || 'Bez názvu')}</h3>
           ${t.when ? `<p class="when">Kedy: ${esc(t.when)}</p>` : ''}${fs.length ? `<p class="when" style="color:var(--green)">Doplniť: ${esc(fs.join(', '))}</p>` : ''}<p>${esc(t.text)}</p></div>`; }).join('')
         : '<p class="empty">Zatiaľ žiadne šablóny.</p>'}`;
   }
@@ -351,7 +362,7 @@
       <div class="acts" style="margin-top:0">
         <button class="btn" onclick="saveTpl()" ${busyAct ? 'disabled' : ''}>💾 Uložiť</button>
         <button class="btn ghost" onclick="closeOv()">Zrušiť</button>
-        ${tf.id && isMgr ? `<button class="btn red" onclick="delTpl('${tf.id}')" style="margin-left:auto">🗑 Zmazať</button>` : ''}
+        ${tf.id && isMgr ? `<button class="btn red" onclick="delTpl(${jsArg(tf.id)})" style="margin-left:auto">🗑 Zmazať</button>` : ''}
       </div></div></div>`;
   }
   function fieldsOfText(text) { const fs = fieldsOf(text); return fs.length ? 'Políčka na doplnenie: ' + fs.join(', ') : 'Zatiaľ žiadne políčka – miesta na doplnenie napíš do [HRANATÝCH ZÁTVORIEK].'; }
@@ -360,22 +371,26 @@
     const a = document.activeElement;
     if (a && a.closest && a.closest('#app') && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(a.type)))) return;
     if (tf) readTf();   // formulár šablóny sa pri prekreslení nestratí
-    if (pickId && !tpls[pickId] && loaded) { pickId = ''; vals = {}; }
+    if (pickId && !tplOf(pickId) && loaded) { pickId = ''; vals = noProto(); }
     const app = $('app');
     let html = `<div class="top"><a href="./">‹ Úvod</a><h1>✉️ Odpovede na e-maily</h1></div>`;
     // (2026-11-05) bez účtu sa prístupy nenačítajú nikdy: zariadenie bez platného hesla nesmie ostať na „Načítavam…“, ide na výzvu nižšie
     if (!authReady || (authUser && hubAccess === null)) { app.innerHTML = html + '<p class="empty">Načítavam…</p>'; return; }
     if (!canUse()) {
-      app.innerHTML = html + `<div class="card"><p style="margin:0 0 10px">${!authUser ? '🔐 Toto zariadenie nie je prihlásené – prihlás ho na úvodnej stránke (heslo zariadenia povie vedúci).' : !myName() && !isMgr ? 'Najprv sa prihlás na úvodnej stránke.' : 'Odpovede na e-maily zatiaľ používa len vedúci.'}</p><a class="btn" href="./" style="text-decoration:none;display:inline-block">‹ Na úvod</a></div>`;
+      // (2026-12-08) prečo sa zariadenie neprihlásilo (devErr z onAuthStateChanged nižšie) – nie ticho
+      const devMsg = devErr === 'bad' ? '🔐 Uložené heslo zariadenia už neplatí – otvor <a href="index.html" style="color:var(--yellow)">Úvod</a> a zadaj nové.'
+        : devErr === 'net' ? '⚠ Zariadenie sa nepodarilo prihlásiť – skontroluj internet a skús to znova.'
+        : '🔐 Toto zariadenie nie je prihlásené – prihlás ho na úvodnej stránke (heslo zariadenia povie vedúci).';
+      app.innerHTML = html + `<div class="card"><p style="margin:0 0 10px">${!authUser ? devMsg : !myName() && !isMgr ? 'Najprv sa prihlás na úvodnej stránke.' : 'Odpovede na e-maily zatiaľ používa len vedúci.'}</p><a class="btn" href="./" style="text-decoration:none;display:inline-block">‹ Na úvod</a></div>`;
       return;
     }
     if (!isMgr && view === 'set') view = 'reply';
     html += `<div class="tabs">${[['reply', '✉️ Odpovedať'], ['tpl', `📚 Šablóny (${tplList().length})`]].concat(isMgr ? [['set', '⚙ Nastavenia']] : [])
-      .map(([k, l]) => `<button class="${view === k ? 'on' : ''}" onclick="setView('${k}')">${l}</button>`).join('')}</div>`;
+      .map(([k, l]) => `<button class="${view === k ? 'on' : ''}" onclick="setView(${jsArg(k)})">${l}</button>`).join('')}</div>`;
     if (loadErr) html += `<div class="warn">${esc(loadErr)}</div>`;
     if (!loaded && !loadErr) html += '<p class="empty">Načítavam šablóny…</p>';
     else html += view === 'tpl' ? tplHtml() : view === 'set' ? settingsHtml() : replyHtml();
-    html += `<footer>✉️ Odpovede na e-maily (odpovede.html) · verzia 2026-11-30</footer>`;
+    html += `<footer>✉️ Odpovede na e-maily (odpovede.html) · verzia 2026-12-08b</footer>`;
     if (tf) html += tplFormHtml();
     const ovScroll = document.querySelector('.ov') ? document.querySelector('.ov').scrollTop : 0;
     app.innerHTML = html;
@@ -389,7 +404,8 @@
     tpls = {}; loaded = false; loadErr = '';
     if (!canUse()) return;
     aiRef = firebase.database().ref('ai/templates');
-    aiRef.on('value', s => { tpls = s.val() || {}; loaded = true; render(); },
+    // každá šablóna ako vlastná kópia ({...t}: kľúč „__proto__“ vnútri šablóny jej nepodstrčí cudzie polia)
+    aiRef.on('value', s => { const o = noProto(); s.forEach(c => { const t = c.val(); o[c.key] = t && typeof t === 'object' ? { ...t } : t; }); tpls = o; loaded = true; render(); },
       e => { console.error('[odpovede]', e); loadErr = 'Šablóny sa nepodarilo načítať. Skontroluj, či sú vo Firebase vložené pravidlá pre „ai“ (firebase-rules.json).'; render(); });
   }
   try {
@@ -418,9 +434,16 @@
         try { await firebase.auth().signOut(); return; } catch (e) { u = null; }
       }
       authUser = u;
+      if (u) devErr = '';
       if (!u && accOff) { accOff(); accOff = null; }
       if (u && !accOff) { const ref = firebase.database().ref('settings/hubAccess'), cb = ref.on('value', s => { hubAccess = s.val() || {}; rewatch(); render(); }, () => { hubAccess = {}; render(); }); accOff = () => ref.off('value', cb); }
-      if (!u && ls.get('cp_devpw')) { try { await firebase.auth().signInWithEmailAndPassword(DEVICE_EMAIL, ls.get('cp_devpw')); return; } catch (e) {} }
+      if (!u && ls.get('cp_devpw')) {
+        try { await firebase.auth().signInWithEmailAndPassword(DEVICE_EMAIL, ls.get('cp_devpw')); devErr = ''; return; }
+        catch (e) {   // (2026-12-08) ako na úvode: neplatné uložené heslo sa zmaže a povie sa to; iná chyba (internet) = krátka správa, heslo ostane (skúsi sa pri ďalšom otvorení)
+          if (BAD_PW.test((e && e.code) || '')) { try { localStorage.removeItem('cp_devpw'); } catch (x) {} devErr = 'bad'; }
+          else devErr = 'net';
+        }
+      }
       if (ls.get('cp_viewAs') && (!u || (u.email || '').toLowerCase() !== MANAGER_EMAIL)) ['cp_viewAs', 'cp_myname', 'waiter'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });   // režim 👁 bez vedúceho nesmie nechať cudzie meno
       const mgr = !!u && (u.email || '').toLowerCase() === MANAGER_EMAIL && !ls.get('cp_viewAs');
       authReady = true;

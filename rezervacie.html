@@ -404,6 +404,9 @@
   // zdieľané zariadenie (ako na úvode a v Objednávkach) – aby zamestnanci mohli čítať rezervácie
   // (2026-10-31) heslo zariadenia UŽ NIE JE v kóde – zadá sa raz na úvode / v Objednávkach, uložené v prehliadači (cp_devpw)
   const DEVICE_EMAIL = 'chillpoint2015+zariadenie@gmail.com';
+  // (2026-12-08) uložené heslo zariadenia už neplatí (zmenené) → zabudne sa a povie sa to (ako úvod, Objednávky a Smeny); iná chyba (sieť) → krátka hláška
+  const BAD_PW = /wrong-password|invalid-credential|invalid-login|user-not-found|user-disabled|invalid-email/;
+  let devErr = '';
   // (2026-11-05) účty sa presunuli na skutočnú schránku: každý iný účet (staré vedouci@, rezervacia@, bar@, zariadenie@…) už pravidlá nepustia,
   // preto sa pri načítaní odhlási a ďalej to ide ako bez účtu (zariadenie sa prihlási uloženým heslom alebo si ho vypýta na úvode)
   const isOldAccount = u => !!u && ![MANAGER_EMAIL, DEVICE_EMAIL].includes((u.email || '').toLowerCase());
@@ -472,8 +475,8 @@
   let iconsRaw = null, icEdit = null;   // settings/rezIcons a rozpísané zmeny
   const icClean = v => Array.from(String(v || '').replace(/[<>"'&`\\]/g, '').trim()).slice(0, 6).join('');
   const IC = k => (iconsRaw && icClean(iconsRaw[k])) || ICON_DEF[k][0];
-  const tKey = t => encodeURIComponent(String(t || '').toLowerCase()).replace(/\./g, '%2E').replace(/'/g, '%27');
-  const tIc = t => (iconsRaw && iconsRaw.types && icClean(iconsRaw.types[tKey(t)])) || IC('attr');
+  const tKey = t => encodeURIComponent(txt(t).toLowerCase()).replace(/\./g, '%2E').replace(/'/g, '%27');
+  const tIc = t => (iconsRaw && icClean(ownVal(iconsRaw.types, tKey(t)))) || IC('attr');   // (2026-12-08b) typ „constructor“ nie je ikonka
   const pIc = b => (pkgOf(b) || {}).icon || '🎁';
   // pôvodné ikonky v celej stránke → nastavené (okrem 🎁 – ten je aj pri ponukách 3+1; ikonka balíčka sa dosadzuje priamo); zámok prístupu je 🔐
   const ICON_SWAP = ['laser', 'closed', 'table', 'attr', 'played', 'seat', 'note', 'arrived', 'arrive'];
@@ -485,7 +488,8 @@
     Object.keys(PKG_NUM).forEach(k => { const [lo, hi, d] = PKG_NUM[k], v = parseInt(p && p[k], 10); o[k] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; });
     return o;
   }
-  function pkgs() { const src = pkgRaw && Object.keys(pkgRaw).length ? pkgRaw : PKG_DEF; const out = {}; Object.keys(src).forEach(id => { if (src[id]) out[id] = pkgNorm(src[id]); }); return out; }
+  // (2026-12-08b) slovník bez prototypu: pkg rezervácie „constructor“ nenájde zdedenú funkciu, ale neznámy balíček
+  function pkgs() { const src = pkgRaw && Object.keys(pkgRaw).length ? pkgRaw : PKG_DEF; const out = Object.create(null); Object.keys(src).forEach(id => { if (src[id]) out[id] = pkgNorm(src[id]); }); return out; }
   // balíček rezervácie (null = len laser game); neznámy balíček (zmazaný v nastaveniach) → predvolené hodnoty s jeho id
   const pkgOf = b => (b && b.pkg && b.pkg !== 'laser' && b.pkg !== CLOSED_PKG) ? (pkgs()[b.pkg] || pkgNorm({ name: b.pkg === 'monster' ? 'Monster Chill' : b.pkg })) : null;
   // 🔒 uzavretá spoločnosť (2026-10-29) = rezervácia s pkg 'uzavreta', ktorá zaberie všetky hry od–do (na webe sú obsadené)
@@ -499,7 +503,7 @@
   // ale čakáme, či zákazník súhlasí; ✓ Súhlasia pre zhodí. status sa nemení, preto „Prišli“ a ↺ Vrátiť fungujú ako doteraz –
   // keď prišli alebo je zrušená, pre sa neberie do úvahy. Zákazníkovi (self) ide stále skutočný status, 'pre' tam nikdy nejde.
   const isPre = b => !!b && b.pre === true && b.status !== 'cancelled' && b.status !== 'arrived';
-  const stOf = b => isPre(b) ? 'pre' : STATUS[b.status] ? b.status : 'new';
+  const stOf = b => isPre(b) ? 'pre' : hasOwn(STATUS, b.status) ? b.status : 'new';
   const preTag = x => x && x.pre === true ? ' <span class="tag pre">⏳ predbežná</span>' : '';
   // 🚪 (2026-11-02) arrive = kedy prídu, ak to nie je čas prvej hry ('HH:MM', po polnoci 24:xx); zapisuje len personál. Bez neho ako doteraz.
   const arrOf = b => b && !isClosed(b) && hhmm(b.arrive) ? b.arrive : '';
@@ -508,7 +512,43 @@
   const NOC_NA = ['nedeľu', 'pondelok', 'utorok', 'stredu', 'štvrtok', 'piatok', 'sobotu'], DAY_SHORT = ['Ne', 'Po', 'Ut', 'St', 'Št', 'Pi', 'So'];
 
   const $ = id => document.getElementById(id);
-  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // (2026-12-08b) strOf = String(), ktorý nespadne ani na objekte bez prevodu na text (napr. {"toString":1} od zariadenia) → '?'
+  const strOf = s => { if (s == null) return ''; if (typeof s !== 'object') return String(s); try { return String(s); } catch (e) { return '?'; } };
+  const esc = s => strOf(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // (2026-12-08) dáta do inline handlerov (onclick="fn(${jsArg(x)})") len ako JSON reťazec cez esc: v atribúte sa entity vrátia na platný
+  // JS literál, nech je v x čokoľvek (', ", <, …). Nikdy nie '${x}' ani esc(x) v úvodzovkách. numArg = číslo len konečné (inak 0).
+  const jsArg = v => esc(JSON.stringify(strOf(v)));
+  const numArg = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  // (2026-12-08b) údaje, ktoré zapisuje zariadenie (queue, tables, attractions, sessions, attr, zrušené), môžu mať akýkoľvek tvar:
+  // hneď po načítaní sa upravia (dictOf + normRec), nech jeden zlý záznam nezhodí obrazovku – ostane viditeľný („?“) a dá sa zmazať.
+  // txt = text (číslo → text, inak ''), numOf = konečné číslo alebo undefined, hasOwn/ownVal = vyhľadanie v slovníku bez zdedených
+  // mien (constructor, __proto__, toString…). Bežné údaje (texty, čísla, push-id kľúče) ostanú presne také isté.
+  const txt = v => typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
+  const numOf = v => typeof v === 'number' ? (Number.isFinite(v) ? v : undefined) : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined;
+  const hasOwn = (o, k) => o != null && (typeof k === 'string' || typeof k === 'number') && Object.prototype.hasOwnProperty.call(o, k);
+  const ownVal = (o, k) => hasOwn(o, k) ? o[k] : undefined;
+  // slovník záznamov bez prototypu; nie-objekty (text, číslo, true…) sa vynechajú – v Objednávkach by ich nebolo ako zobraziť ani zmazať.
+  // kľúč „__proto__“: Firebase ho pri načítaní nastaví ako prototyp (z kľúčov zmizne) → vráti sa späť ako bežný záznam
+  function dictOf(v, fn) {
+    const o = Object.create(null);
+    if (!v || typeof v !== 'object') return o;
+    Object.keys(v).forEach(k => { const x = v[k]; if (x && typeof x === 'object') o[k] = fn ? fn(x) : x; });
+    const p = Array.isArray(v) ? null : Object.getPrototypeOf(v);
+    if (p && p !== Object.prototype && typeof p === 'object' && !hasOwn(o, '__proto__')) o['__proto__'] = fn ? fn(p) : p;
+    return o;
+  }
+  // polia záznamu, ktoré sa zobrazujú alebo porovnávajú: zlý tvar → text / číslo, inak preč (meno, stôl a typ ostanú aspoň „?“)
+  const R_VIS = ['name', 'tableId', 'type'], R_TXT = ['note', 'by', 'tn', 'seat', 'stationId', 'rezAttr', 'grp', 'lbl', 'what', 'st', 'date', 'time', 'tableName'],
+    R_NUM = ['reserveAt', 'createdAt', 'dur', 'startedAt', 'order', 'endedAt'], R_PPL = ['people', 'pg'], R_TS = ['reserveAt', 'createdAt', 'startedAt', 'endedAt'];
+  function normRec(r) {
+    const o = { ...r };
+    R_VIS.forEach(k => { if (hasOwn(o, k) && typeof o[k] !== 'string') { const t = txt(o[k]); if (t) o[k] = t; else if (o[k]) o[k] = '?'; else delete o[k]; } });
+    R_TXT.forEach(k => { if (hasOwn(o, k) && typeof o[k] !== 'string') { const t = txt(o[k]); if (t) o[k] = t; else delete o[k]; } });
+    R_NUM.forEach(k => { if (hasOwn(o, k) && !(typeof o[k] === 'number' && Number.isFinite(o[k]))) { const n = numOf(o[k]); if (n === undefined) delete o[k]; else o[k] = n; } });
+    R_TS.forEach(k => { if (hasOwn(o, k) && !(Math.abs(o[k]) <= 8.64e15)) delete o[k]; });   // čas mimo rozsahu dátumu (napr. 1e300) = bez času, nie „NaN:NaN“
+    R_PPL.forEach(k => { if (hasOwn(o, k) && !(typeof o[k] === 'string' || (typeof o[k] === 'number' && Number.isFinite(o[k])))) delete o[k]; });
+    return o;
+  }
   // (2026-11-05) odkaz na e-mail: ? a & z adresy nesmú pridať skrytú kópiu ani text (zavináč ostáva, inak by niektoré e-mailové programy adresu nepoznali)
   const mailHref = m => 'mailto:' + String(m).split('@').map(encodeURIComponent).join('@');
   const pad = n => String(n).padStart(2, '0');
@@ -773,7 +813,7 @@
   }
 
   let env = ls.get('cp_laserEnv') === 'live' ? 'live' : 'test';
-  let authReady = false, isMgr = false, bookings = {}, slots = {}, tableNames = [], loaded = false, loadErr = '';
+  let authReady = false, isMgr = false, bookings = Object.create(null), slots = {}, tableNames = [], loaded = false, loadErr = '';
   let cfgRaw = null, cfgLoaded = false, cfgF = null, cfgDirty = false, cfgErr = '';   // nastavenia (config) a ich rozpísaný formulár
   // ⚙ (2026-11-27b) Nastavenia po častiach (želanie majiteľa): každá časť je zbalená a rozbalí sa ťuknutím – ako ⚙ Nastavenia na úvode
   // a v Smenách. Otvorené časti si pamätá setOpen, aby ostali otvorené aj po prekreslení (živé dáta, uloženie, chyba pri uložení).
@@ -834,7 +874,7 @@
     return !(hubAccess.e && hubAccess.e[e] && hubAccess.e[e].rezervacie === false);
   }
   // telefón a e-mail zákazníkov sú v laser/<env>/contacts (číta len vedúci); staré rezervácie ich môžu mať ešte priamo v sebe
-  let contacts = {}, queueMap = {}, queueLoaded = false, tables = [], emps = [];
+  let contacts = Object.create(null), queueMap = Object.create(null), queueLoaded = false, tables = [], emps = [];
   const contactOf = b => { const c = (b && contacts[b.id]) || {}; return { phone: c.phone || (b && b.phone) || '', email: c.email || (b && b.email) || '' }; };
   // 📞 (2026-11-26) telefón a e-mail aj k rezervácii stola a atrakcie (želanie majiteľa: nie do poznámky, zamestnanci ho nemajú vidieť).
   // Rovnaké miesto ako pri laser game: contacts/<kľúč> číta a mení len vedúci (pravidlá Firebase), poznámku vidia všetci.
@@ -847,7 +887,7 @@
   // prepínača: v druhom režime by sa telefón stratil, zdvojil, alebo po zrušení stola ostal visieť. Atrakcie a laser game ostávajú
   // pod base() – ich záznamy sú tiež podľa režimu.
   const QC = 'laser/live';
-  let qContacts = {}, qcLoaded = false;
+  let qContacts = Object.create(null), qcLoaded = false;
   const qContactAt = k => (k && qContacts[k]) || {};
   const hasQContact = k => canSeeContact() && !!(qContactAt(k).phone || qContactAt(k).email);
   // skontroluje telefón a e-mail z formulára → {err} | {path, val} (val null = zmazať) | {} (nie vedúci – nič nemení)
@@ -872,7 +912,7 @@
     let ch = false;
     if (tf && tf.id) ch = fill(tf, qContactAt(tf.ck || cKeyQ(queueMap[tf.id], tf.id)), qcLoaded) || ch;   // kľúč z otvorenia (stôl mohli medzitým odbaviť)
     if (af && af.ids.length) ch = fill(af, contactAt(af.grp || af.ids[0]), contactsLoaded) || ch;
-    if (f && f.id) ch = fill(f, contactOf({ id: f.id, ...(bookings[f.id] || {}) }), contactsLoaded) || ch;
+    if (f && f.id) ch = fill(f, contactOf({ ...(bookings[f.id] || {}), id: f.id }), contactsLoaded) || ch;
     return ch;
   }
   // (2026-12-04) to isté pre 🪑 stôl laser game: formulár otvorený skôr, než prišli rezervácie stolov z Objednávok (queue), nemal stôl
@@ -941,34 +981,34 @@
   }
   function pkgSettingsHtml() {
     const all = pkgs(), ids = Object.keys(all), nDirty = ids.filter(id => pkEdit[id]).length;
-    const num = (id, k, label, hint) => `<div><label class="f">${label}</label><input id="pk_${id}_${k}" type="number" inputmode="numeric" value="${esc(pkVal(id)[k])}" oninput="pkSet('${id}','${k}',this.value)">${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+    const num = (id, k, label, hint) => `<div><label class="f">${label}</label><input id="pk_${esc(id)}_${k}" type="number" inputmode="numeric" value="${esc(pkVal(id)[k])}" oninput="pkSet(${jsArg(id)},${jsArg(k)},this.value)">${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
     return secHtml('pkg', '🎁', 'Balíčky (Monster Chill a pod.)', (ids.length ? esc(ids.map(id => `${all[id].icon} ${all[id].name}`).join(', ')) : 'žiadny')
       + (nDirty ? ' · <span class="sxd">✎ neuložené zmeny</span>' : ''),
       `<p class="hint" style="margin:0 0 8px">Pri rezervácii balíčka appka sama rozpíše hry laser game (každá ďalšia o ${esc(Math.max(B.rest, BLOCK))} min) a ukáže čas atrakcií. Dva balíčky nepustí mať atrakcie naraz (pri balíčku bez atrakcií platí rozostup začiatkov).</p>
       ${Object.keys(all).map(id => { const v = pkVal(id), dirty = !!pkEdit[id];
         return `<div class="card" style="border-left:5px solid var(--purple)">
           <div style="display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px">
-            <div><label class="f">Ikonka</label><input id="pk_${id}_icon" maxlength="12" value="${esc(v.icon)}" oninput="pkSet('${id}','icon',this.value)" style="text-align:center;font-size:20px;padding:6px"></div>
-            <div><label class="f">Názov</label><input id="pk_${id}_name" maxlength="40" value="${esc(v.name)}" oninput="pkSet('${id}','name',this.value)"></div></div>
+            <div><label class="f">Ikonka</label><input id="pk_${esc(id)}_icon" maxlength="12" value="${esc(v.icon)}" oninput="pkSet(${jsArg(id)},'icon',this.value)" style="text-align:center;font-size:20px;padding:6px"></div>
+            <div><label class="f">Názov</label><input id="pk_${esc(id)}_name" maxlength="40" value="${esc(v.name)}" oninput="pkSet(${jsArg(id)},'name',this.value)"></div></div>
           <div class="row2">
             ${num(id, 'games', '🔫 Počet hier laser game')}
             ${num(id, 'players', '👥 Predvolený počet ľudí')}
             ${num(id, 'attrMin', '🎮 Atrakcie (min)', '0 = bez atrakcií')}
-            <div><label class="f">🎮 Aké atrakcie</label><input id="pk_${id}_attrText" maxlength="40" value="${esc(v.attrText)}" oninput="pkSet('${id}','attrText',this.value)"></div>
+            <div><label class="f">🎮 Aké atrakcie</label><input id="pk_${esc(id)}_attrText" maxlength="40" value="${esc(v.attrText)}" oninput="pkSet(${jsArg(id)},'attrText',this.value)"></div>
             ${num(id, 'pizzaMin', '🍕 Pauza po hrách (min)', 'napr. pizza pred atrakciami')}
             ${num(id, 'spacing', '⏱ Rozostup (min) – len bez atrakcií', 'balíčky s atrakciami len nesmú mať atrakcie naraz')}
             ${num(id, 'webMin', '🌐 Na webe najmenej ľudí', '0 = ako pri laser game')}
             ${num(id, 'webMax', '🌐 Na webe najviac ľudí', '0 = ako pri laser game')}
           </div>
-          <label class="f">🌐 Popis pre zákazníka na webe</label><textarea id="pk_${id}_webText" maxlength="200" oninput="pkSet('${id}','webText',this.value)" placeholder="napr. 3 hry laser game, potom VR a PS5, pizza…">${esc(v.webText)}</textarea>
-          <div class="acts" style="margin-top:4px"><button class="btn sm" onclick="savePkg('${id}')">💾 Uložiť${dirty ? ' *' : ''}</button>
-            ${dirty ? `<button class="btn ghost sm" onclick="delete pkEdit['${id}'];render()">↺ Zahodiť</button>` : ''}
-            <button class="btn red sm" onclick="delPkg('${id}')">🗑 Zmazať</button></div></div>`; }).join('')}
+          <label class="f">🌐 Popis pre zákazníka na webe</label><textarea id="pk_${esc(id)}_webText" maxlength="200" oninput="pkSet(${jsArg(id)},'webText',this.value)" placeholder="napr. 3 hry laser game, potom VR a PS5, pizza…">${esc(v.webText)}</textarea>
+          <div class="acts" style="margin-top:4px"><button class="btn sm" onclick="savePkg(${jsArg(id)})">💾 Uložiť${dirty ? ' *' : ''}</button>
+            ${dirty ? `<button class="btn ghost sm" onclick="delete pkEdit[${jsArg(id)}];render()">↺ Zahodiť</button>` : ''}
+            <button class="btn red sm" onclick="delPkg(${jsArg(id)})">🗑 Zmazať</button></div></div>`; }).join('')}
       <button class="btn ghost" style="width:100%;margin:0" onclick="addPkg()">➕ Pridať balíček</button>`);
   }
   // ---- 🎨 úprava ikoniek (len vedúci) ----
   function icVal(k) { return icEdit && icEdit[k] !== undefined ? icEdit[k] : (iconsRaw && iconsRaw[k]) || ''; }
-  function icTVal(e) { return (icEdit ? icEdit.types : (iconsRaw && iconsRaw.types) || {})[e] || ''; }
+  function icTVal(e) { return ownVal(icEdit ? icEdit.types : iconsRaw && iconsRaw.types, e) || ''; }
   function icStart() { if (!icEdit) icEdit = { types: { ...((iconsRaw && iconsRaw.types) || {}) } }; }
   function icSet(k, v) { icStart(); icEdit[k] = v; }
   function icSetT(e, v) { icStart(); icEdit.types[e] = v; }
@@ -992,12 +1032,12 @@
     busyAct = false; render();
   }
   function iconsSettingsHtml() {
-    const inp = (id, val, ph, on) => `<input id="${id}" maxlength="12" value="${esc(val)}" placeholder="${esc(ph)}" oninput="${on}">`;
+    const inp = (id, val, ph, on) => `<input id="${esc(id)}" maxlength="12" value="${esc(val)}" placeholder="${esc(ph)}" oninput="${on}">`;
     const row = (label, input) => `<label class="icr">${input}<span>${label}</span></label>`;
     return secHtml('icons', '🎨', 'Ikonky v rezerváciách', (iconsRaw ? 'upravené' : 'pôvodné') + (icEdit ? ' · <span class="sxd">✎ neuložené zmeny</span>' : ''), `
         <div class="icg">${Object.keys(ICON_DEF).map(k => row(esc(ICON_DEF[k][1]), inp('ic_' + k, icVal(k), ICON_DEF[k][0], `icSet('${k}',this.value)`))).join('')}</div>
         <h3 style="font-size:14px;margin:14px 0 6px">Atrakcie podľa druhu</h3>
-        <div class="icg">${attrTypes().map((t, i) => row(esc(t), inp('ict_' + i, icTVal(tKey(t)), IC('attr'), `icSetT('${tKey(t)}',this.value)`))).join('')}</div>
+        <div class="icg">${attrTypes().map((t, i) => row(esc(t), inp('ict_' + i, icTVal(tKey(t)), IC('attr'), `icSetT(${jsArg(tKey(t))},this.value)`))).join('')}</div>
         <p class="hint" style="margin:8px 0 0">Ťukni do políčka a vyber emoji (na mobile 😊 na klávesnici, na počítači Win + bodka). Prázdne = pôvodná ikonka. Ikonku balíčka zmeníš hore pri balíčku. Červený ❗ je vždy len pri chybe (napr. hry sa prekrývajú).</p>
         <div class="acts"><button class="btn sm" onclick="saveIcons()">💾 Uložiť ikonky${icEdit ? ' *' : ''}</button>${icEdit ? '<button class="btn ghost sm" onclick="icEdit=null;render()">↺ Zahodiť</button>' : ''}${iconsRaw ? '<button class="btn red sm" onclick="resetIcons()">Vrátiť pôvodné</button>' : ''}</div>`);
   }
@@ -1034,8 +1074,9 @@
   const todayKey = () => bizOfTs(Date.now()).date;          // o 01:00 v noci je „dnes“ ešte včerajší deň (6–6)
   const nowBizMin = () => toMin(bizOfTs(Date.now()).time);
   // (2026-11-04) kľúč rezervácie ide do HTML: iný tvar, než aký dáva Firebase (push) a aký pustia pravidlá, sa vôbec nenačíta
-  const goodKeys = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => /^-[A-Za-z0-9_-]{19}$/.test(k)));
-  const live = () => Object.entries(bookings || {}).map(([id, b]) => ({ id, ...b })).filter(b => b && b.name && firstGame(b));
+  // (2026-12-08b) výsledok bez prototypu: bookings[x] / contacts[x] s x = „constructor“ (napr. ref zo zrušených) nič nenájde
+  const goodKeys = o => Object.assign(Object.create(null), Object.fromEntries(Object.entries(o || {}).filter(([k]) => /^-[A-Za-z0-9_-]{19}$/.test(k))));
+  const live = () => Object.entries(bookings || {}).map(([id, b]) => ({ ...b, id })).filter(b => b && b.name && firstGame(b));
   function list() {
     const tk = todayKey();
     return live().filter(b => listMode === 'all' || (b.status !== 'cancelled' && gamesOf(b).some(g => g.date >= tk)))
@@ -1136,18 +1177,18 @@
   function openMore(id, t) { if (bookings[id]) { more = { id, t }; render(); } }
   function moreGo(fn) { more = null; render(); fn(); }
   function moreHtml() {
-    const b = { id: more.id, ...bookings[more.id] }, st = stOf(b);
+    const b = { ...bookings[more.id], id: more.id }, st = stOf(b);
     return `<div class="ov" onclick="ovBg(event)"><div class="box menu">
       <button class="x" onclick="closeOv()">✕</button>
       <h3>${esc(b.name)} <span class="mut" style="font-size:14px;font-weight:400">${esc(showT(more.t))}</span></h3>
       ${b.note ? `<div class="info" style="margin-bottom:4px">📝 ${esc(b.note)}</div>` : ''}
-      ${st === 'pre' ? `<button class="btn" onclick="moreGo(()=>preYes('b','${b.id}'))">✓ Súhlasia</button>` : ''}
-      <button class="btn ghost" onclick="moreGo(()=>editNote('${b.id}'))">📝 ${b.note ? 'Upraviť poznámku' : 'Napísať poznámku'}</button>
-      ${st === 'new' || st === 'confirmed' || st === 'pre' ? `<button class="btn ghost" onclick="moreGo(()=>setStatus('${b.id}','arrived'))">🚶 Prišli</button>` : ''}
-      ${st === 'arrived' ? `<button class="btn ghost" onclick="moreGo(()=>setStatus('${b.id}','confirmed'))">↺ Ešte neprišli</button>` : ''}
-      <button class="btn ghost" onclick="moreGo(()=>openDetail('${b.id}'))">ℹ Detail${canSeeContact() ? ' (telefón, e-mail)' : ''}</button>
-      <button class="btn ghost" onclick="moreGo(()=>openForm('${b.id}'))">✎ Upraviť rezerváciu</button>
-      ${st !== 'cancelled' ? `<button class="btn red" onclick="moreGo(()=>cancelBooking('${b.id}'))">✕ Zrušiť rezerváciu</button>` : ''}
+      ${st === 'pre' ? `<button class="btn" onclick="moreGo(()=>preYes('b',${jsArg(b.id)}))">✓ Súhlasia</button>` : ''}
+      <button class="btn ghost" onclick="moreGo(()=>editNote(${jsArg(b.id)}))">📝 ${b.note ? 'Upraviť poznámku' : 'Napísať poznámku'}</button>
+      ${st === 'new' || st === 'confirmed' || st === 'pre' ? `<button class="btn ghost" onclick="moreGo(()=>setStatus(${jsArg(b.id)},'arrived'))">🚶 Prišli</button>` : ''}
+      ${st === 'arrived' ? `<button class="btn ghost" onclick="moreGo(()=>setStatus(${jsArg(b.id)},'confirmed'))">↺ Ešte neprišli</button>` : ''}
+      <button class="btn ghost" onclick="moreGo(()=>openDetail(${jsArg(b.id)}))">ℹ Detail${canSeeContact() ? ' (telefón, e-mail)' : ''}</button>
+      <button class="btn ghost" onclick="moreGo(()=>openForm(${jsArg(b.id)}))">✎ Upraviť rezerváciu</button>
+      ${st !== 'cancelled' ? `<button class="btn red" onclick="moreGo(()=>cancelBooking(${jsArg(b.id)}))">✕ Zrušiť rezerváciu</button>` : ''}
     </div></div>`;
   }
 
@@ -1155,7 +1196,7 @@
   // Stôl = priamo záznam v Objednávkach (queue/<id> = {name, note, tableId, people, reserveAt, type:'', createdAt}).
   // Atrakcia = laser/<env>/attr/<id> = {date (deň 6–6), time 'HH:MM' (po polnoci 24:00+), what, name, people?, dur, note?, createdAt}
   //   a v ostrom režime aj záznam v Objednávkach (queue, type = typ atrakcie, rezAttr = id) → ukáže sa v poradovníku atrakcie.
-  let attrs = {}, attrOk = false, af = null, tf = null, attrTypesRaw = {};   // af / tf = rozpísaný formulár atrakcie / stola; attrOk = attr sa načítali
+  let attrs = Object.create(null), attrOk = false, af = null, tf = null, attrTypesRaw = Object.create(null);   // af / tf = rozpísaný formulár atrakcie / stola; attrOk = attr sa načítali
   const ATTR_DEF = ['VR', 'PS5', 'Biliard', 'Šípky', 'Ping pong', 'Air hockey'];
   const attrTypes = () => { const t = [...new Set(Object.values(attrTypesRaw || {}).map(a => a && String(a.type || '').trim()).filter(Boolean))];
     return t.length ? [...new Set(['VR'].concat(t.sort((a, b) => a.localeCompare(b, 'sk'))))] : ATTR_DEF; };
@@ -1165,7 +1206,7 @@
   let rezAttrSrc = null, rezAttrSet = new Set();   // id atrakcií, ktoré ešte majú záznam v Objednávkach (prepočíta sa pri novom queue)
   const attrInQ = id => { if (rezAttrSrc !== queueMap) { rezAttrSrc = queueMap; rezAttrSet = new Set(Object.values(queueMap || {}).map(q => q && q.rezAttr).filter(Boolean)); } return rezAttrSet.has(id); };
   const attrDone = id => env === 'live' && queueLoaded && !attrInQ(id);
-  const attrList = d => Object.entries(attrs || {}).map(([id, a]) => ({ id, ...a })).filter(a => a && a.date === d && a.time && !attrDone(a.id))
+  const attrList = d => Object.entries(attrs || {}).map(([id, a]) => ({ ...a, id })).filter(a => a && a.date === d && a.time && !attrDone(a.id))
     .sort((x, y) => x.time.localeCompare(y.time) || String(x.what).localeCompare(String(y.what), 'sk'));
   const attrEnd = a => toTime(toMin(a.time) + (+a.dur || 0));
   // konkrétne atrakcie z Objednávok (attractions/<id> = {name '8', type 'Biliard', order})
@@ -1175,13 +1216,13 @@
   // názov atrakcie býva už s typom („Biliard 8“) – typ sa pridá len keď v ňom chýba („8“ → „Biliard 8“)
   const stLabel = s => s ? (s.name.toLowerCase().startsWith(s.type.toLowerCase()) ? s.name : s.type + ' ' + s.name) : '';
   const attrLabel = a => { const s = a.st ? stationOf(a.st) : null; return s ? stLabel(s) : a.what; };
-  const qList =() => Object.entries(queueMap || {}).map(([id, q]) => ({ id, ...q })).filter(q => q && q.name);
+  const qList =() => Object.entries(queueMap || {}).map(([id, q]) => ({ ...q, id })).filter(q => q && q.name);
   const qOfAttr = id => qList().find(q => q.rezAttr === id) || null;
   const qDay = (q, d) => q.reserveAt && bizOfTs(q.reserveAt).date === d;
   const qTime = q => bizOfTs(q.reserveAt).time;
   const bookingOfQ = qid => { const g = (queueMap[qid] || {}).grp; return live().find(b => !!b.tableQ && (b.tableQ === qid || b.tableQ === g)) || null; };   // (2026-12-06) aj stoly skupiny (tableQ = grp)
   // 🪑 rezervácia celej skupiny stolov (2026-11-05): každý stôl má vlastný záznam v queue, aby ho čašníci videli pri stole; spolu ich drží grp (= id prvého)
-  const qSibs = id => { const q = queueMap[id]; return !q ? [] : q.grp ? qList().filter(x => x.grp === q.grp) : [{ id, ...q }]; };
+  const qSibs = id => { const q = queueMap[id]; return !q ? [] : q.grp ? qList().filter(x => x.grp === q.grp) : [{ ...q, id }]; };
   // skupina a počet podľa stolov, ktoré ešte existujú (stôl zo skupiny sa dá v Nastaveniach zmazať)
   const qGrpOf = s => s.map(x => tblGrpOf(x.tableId)).find(g => g !== null) || 'Ostatné';
   // (2026-11-26) 🔗 spojené stoly (join: true) – vybrané stoly, ktoré sa pristavia k sebe (nie celá skupina)
@@ -1195,25 +1236,29 @@
 
   function tableBoxHtml(d) {
     const list = qList().filter(q => q.tableId && qDay(q, d)).sort((a, b) => a.reserveAt - b.reserveAt).filter(onePerGrp());
-    return `<div class="card tbl2">${lnHead('🪑 Rezervované stoly', '', `<button class="btn sm" onclick="openTbl('',{date:'${d}'})">➕ Rezervovať stôl</button>`)}
+    return `<div class="card tbl2">${lnHead('🪑 Rezervované stoly', '', `<button class="btn sm" onclick="openTbl('',{date:${jsArg(d)}})">➕ Rezervovať stôl</button>`)}
       ${list.length ? list.map(q => { const b = bookingOfQ(q.id);
-        return `<div class="ln" onclick="${b ? `openDetail('${b.id}')` : `openTbl('${q.id}')`}"><b>${esc(showT(qTime(q)))}</b> · <span class="tw">${esc(qWhere(q))}</span> · <b>${esc(q.name)}</b>${` (${esc(qPeople(q))})`}${preTag(q)}${!b && hasQContact(cKeyQ(q, q.id)) ? ' <small title="má telefón / e-mail">📞</small>' : ''}${b ? ' <small>🎯 k laser game</small>' : ''}${q.note && !b ? `<br><small>📝 ${esc(q.note)}</small>` : ''}</div>`; }).join('')
+        return `<div class="ln" onclick="${b ? `openDetail(${jsArg(b.id)})` : `openTbl(${jsArg(q.id)})`}"><b>${esc(showT(qTime(q)))}</b> · <span class="tw">${esc(qWhere(q))}</span> · <b>${esc(q.name)}</b>${` (${esc(qPeople(q))})`}${preTag(q)}${!b && hasQContact(cKeyQ(q, q.id)) ? ' <small title="má telefón / e-mail">📞</small>' : ''}${b ? ' <small>🎯 k laser game</small>' : ''}${q.note && !b ? `<br><small>📝 ${esc(q.note)}</small>` : ''}</div>`; }).join('')
         : '<div class="hint" style="margin-top:6px">Žiadny stôl. Čo tu rezervuješ, uvidia čašníci aj v Objednávkach.</div>'}</div>`;
   }
   function attrBoxHtml(d) {
     const list = attrList(d);
     // prekryv: rovnaká konkrétna atrakcia (Biliard 8) naraz, alebo viac rezervácií daného typu, ako je atrakcií v Objednávkach
     const clash = (a, i) => {
-      const others = list.filter((b, j) => j !== i && b.what.toLowerCase() === a.what.toLowerCase() && toMin(a.time) < toMin(attrEnd(b)) && toMin(b.time) < toMin(attrEnd(a)));
+      const others = list.filter((b, j) => j !== i && strOf(b.what).toLowerCase() === strOf(a.what).toLowerCase() && toMin(a.time) < toMin(attrEnd(b)) && toMin(b.time) < toMin(attrEnd(a)));
       if (a.st && others.some(b => b.st === a.st)) return `${attrLabel(a)} je v tom čase už rezervovaný`;
-      const cap = stations().filter(s => s.type.toLowerCase() === a.what.toLowerCase()).length || 1;
-      return others.length + 1 > cap ? `V tom čase je ${a.what} už rezervované${cap > 1 ? ` (${others.length + 1}× a ${a.what} je ${cap}×)` : ''}` : '';
+      const cap = stations().filter(s => s.type.toLowerCase() === strOf(a.what).toLowerCase()).length || 1;
+      // (2026-12-08) koľko ich beží naraz v najhoršom okamihu (ako attrPreHit) – A 18–19, B 18:30–19:30, C 19–20 pri 2 kusoch je v poriadku
+      const from = toMin(a.time), to = toMin(attrEnd(a));
+      const peak = Math.max(...[from].concat(others.map(b => toMin(b.time)).filter(t => t > from && t < to))
+        .map(m => 1 + others.filter(b => toMin(b.time) <= m && m < toMin(attrEnd(b))).length));
+      return peak > cap ? `V tom čase je ${a.what} už rezervované${cap > 1 ? ` (${peak}× a ${a.what} je ${cap}×)` : ''}` : '';
     };
     // rezervácie atrakcií zapísané priamo v Objednávkach (bez stola, s typom atrakcie)
     const ext = qList().filter(q => !q.tableId && q.type && !q.rezAttr && qDay(q, d)).sort((a, b) => a.reserveAt - b.reserveAt);
-    return `<div class="card attr2">${lnHead('🎮 Ostatné atrakcie', '', `<button class="btn sm" onclick="openAttr('',{date:'${d}'})">➕ Atrakcia</button>`)}
-      ${list.map((a, i) => `<div class="ln" onclick="openAttr('${a.id}')"><b>${esc(showT(a.time))}–${esc(showT(attrEnd(a)))}</b> · <span class="aw">${tIc(a.what)} ${esc(attrLabel(a))}</span> · <b>${esc(a.name)}</b>${` (${a.people ? esc(a.people) : '?'})`}${preTag(a)}${hasContact(a.grp || a.id) ? ' <small title="má telefón / e-mail">📞</small>' : ''}${env === 'live' && qOfAttr(a.id) ? ' <small>📌 v Objednávkach</small>' : ''}${a.note ? `<br><small>📝 ${esc(a.note)}</small>` : ''}${clash(a, i) ? `<div class="err" style="margin:4px 0 0">❗ ${esc(clash(a, i))}</div>` : ''}</div>`).join('')}
-      ${ext.map(q => `<div class="ln ext" onclick="openQ('${q.id}')"><b>${esc(showT(qTime(q)))}</b> · <span class="aw">${tIc(q.type)} ${esc(q.stationId && stationOf(q.stationId) ? stLabel(stationOf(q.stationId)) : q.type)}</span> · <b>${esc(q.name)}</b>${` (${q.people ? esc(q.people) : '?'})`}${preTag(q)} <small>📌 zapísané v Objednávkach</small></div>`).join('')}
+    return `<div class="card attr2">${lnHead('🎮 Ostatné atrakcie', '', `<button class="btn sm" onclick="openAttr('',{date:${jsArg(d)}})">➕ Atrakcia</button>`)}
+      ${list.map((a, i) => `<div class="ln" onclick="openAttr(${jsArg(a.id)})"><b>${esc(showT(a.time))}–${esc(showT(attrEnd(a)))}</b> · <span class="aw">${tIc(a.what)} ${esc(attrLabel(a))}</span> · <b>${esc(a.name)}</b>${` (${a.people ? esc(a.people) : '?'})`}${preTag(a)}${hasContact(a.grp || a.id) ? ' <small title="má telefón / e-mail">📞</small>' : ''}${env === 'live' && qOfAttr(a.id) ? ' <small>📌 v Objednávkach</small>' : ''}${a.note ? `<br><small>📝 ${esc(a.note)}</small>` : ''}${clash(a, i) ? `<div class="err" style="margin:4px 0 0">❗ ${esc(clash(a, i))}</div>` : ''}</div>`).join('')}
+      ${ext.map(q => `<div class="ln ext" onclick="openQ(${jsArg(q.id)})"><b>${esc(showT(qTime(q)))}</b> · <span class="aw">${tIc(q.type)} ${esc(q.stationId && stationOf(q.stationId) ? stLabel(stationOf(q.stationId)) : q.type)}</span> · <b>${esc(q.name)}</b>${` (${q.people ? esc(q.people) : '?'})`}${preTag(q)} <small>📌 zapísané v Objednávkach</small></div>`).join('')}
       ${list.length || ext.length ? '' : '<div class="hint" style="margin-top:6px">Zatiaľ nič – VR, biliard, PS5… mimo laser game.</div>'}</div>`;
   }
 
@@ -1221,7 +1266,7 @@
   // (piatky!) nesľúbil atrakciu, na ktorú už v podniku čakajú. Hry = sessions/<id> = {stationId, name, type, startedAt, tableName?}
   // z Objednávok; poradovník = queue s typom atrakcie bez stola na dnes (bez času, s časom, aj staršie neodbavené – ako ho vidia
   // čašníci pri atrakcii). Len čítanie, ukazuje sa pri dnešku (Kalendár, Hárok dňa, formulár atrakcie).
-  let sessions = {}, sessOk = false;
+  let sessions = Object.create(null), sessOk = false;
   const durTxt = ms => { const m = Math.max(0, Math.floor(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : m ? `${m} min` : 'chvíľu'; };
   const hhmmOf = ts => { const d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
   const sameType = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
@@ -1241,11 +1286,11 @@
     const all = types.map(typeNow).filter(x => x.st.length || x.q.length);
     if (!all.length) return '';
     const act = all.filter(x => x.busy.length || x.q.length), idle = all.filter(x => !x.busy.length && !x.q.length);
-    const qTxt = (q, nowT) => `<span class="nqi" style="cursor:pointer" onclick="${q.rezAttr && attrs[q.rezAttr] ? `openAttr('${q.rezAttr}')` : `openQ('${q.id}')`}">${q.reserveAt ? `${q.reserveAt > nowT ? '🕐' : '▶'} ${hhmmOf(q.reserveAt)} ` : ''}<b>${q.pre === true ? '⏳ ' : ''}${esc(q.name)}</b>${q.people ? ` (${esc(q.people)})` : ''}${q.reserveAt ? '' : ` <small>čaká ${durTxt(nowT - (q.createdAt || nowT))}</small>`}</span>`;
+    const qTxt = (q, nowT) => `<span class="nqi" style="cursor:pointer" onclick="${q.rezAttr && attrs[q.rezAttr] ? `openAttr(${jsArg(q.rezAttr)})` : `openQ(${jsArg(q.id)})`}">${q.reserveAt ? `${q.reserveAt > nowT ? '🕐' : '▶'} ${esc(hhmmOf(q.reserveAt))} ` : ''}<b>${q.pre === true ? '⏳ ' : ''}${esc(q.name)}</b>${q.people ? ` (${esc(q.people)})` : ''}${q.reserveAt ? '' : ` <small>čaká ${esc(durTxt(nowT - (q.createdAt || nowT)))}</small>`}</span>`;
     return `<div class="card now2">${lnHead('🎮 Teraz v Objednávkach', '', '<small class="mut">hry a poradovník čašníkov · živo</small>')}
       ${act.map(x => `<div class="nr">
         <div class="nh"><b>${tIc(x.type)} ${esc(x.type)}</b> <small>${x.st.length ? (x.free.length ? `voľné ${x.free.length} z ${x.st.length}` : '<span class="full">všetko obsadené</span>') : ''}</small></div>
-        ${x.busy.map(({ s, g }) => `<span class="ns">${esc(s.name)} · ${gameTxt(g, x.nowT)}${g.tableName ? ` <small>${esc(g.tableName)}</small>` : ''}</span>`).join('')}
+        ${x.busy.map(({ s, g }) => `<span class="ns">${esc(s.name)} · ${esc(gameTxt(g, x.nowT))}${g.tableName ? ` <small>${esc(g.tableName)}</small>` : ''}</span>`).join('')}
         ${x.q.length ? `<div class="nq">⏳ <b>Poradovník ${x.q.length}:</b> ${x.q.slice(0, 6).map(q => qTxt(q, x.nowT)).join(' · ')}${x.q.length > 6 ? ` · +${x.q.length - 6}` : ''}</div>` : ''}
       </div>`).join('')}
       ${idle.length ? `<div class="nf">✓ Všetko voľné: ${idle.map(x => esc(x.type) + (x.st.length > 1 ? ` (${x.st.length})` : '')).join(', ')}</div>` : ''}
@@ -1257,8 +1302,8 @@
     const x = typeNow(type), sel = stId ? x.st.find(y => y.s.id === stId) : null;
     if (!x.st.length && !x.q.length) return '';
     const parts = [
-      sel ? `<b>${esc(sel.s.name)}: ${sel.g ? gameTxt(sel.g, x.nowT) : 'voľná'}</b>` : '',
-      ...x.busy.filter(y => y !== sel).map(y => `${esc(y.s.name)} ${gameTxt(y.g, x.nowT)}`),
+      sel ? `<b>${esc(sel.s.name)}: ${sel.g ? esc(gameTxt(sel.g, x.nowT)) : 'voľná'}</b>` : '',
+      ...x.busy.filter(y => y !== sel).map(y => `${esc(y.s.name)} ${esc(gameTxt(y.g, x.nowT))}`),
       x.st.length ? (x.free.length ? `voľné ${x.free.length} z ${x.st.length}` : 'všetko obsadené') : '',
       x.q.length ? `⏳ poradovník ${x.q.length} (${x.q.slice(0, 3).map(q => esc(q.name)).join(', ')}${x.q.length > 3 ? '…' : ''})` : ''
     ].filter(Boolean);
@@ -1277,20 +1322,20 @@
     live().filter(isPre).forEach(b => {
       const g = gamesOf(b).filter(x => x.date >= tk); if (!g.length) return;
       const d = g[0].date, gm = g.filter(x => x.date === d).map(x => nightT(x.time)).join(' · '), P = pkgOf(b);   // (2026-11-08) 🌙 po polnoci
-      out.push({ k: 'b', id: b.id, date: d, time: arrOf(b) || (P && d === (firstGame(b) || {}).date ? mcArrT(b) : '') || g[0].time, name: b.name, people: isClosed(b) ? '' : plTxt(b), ts: b.createdAt, go: `openDetail('${b.id}')`,
+      out.push({ k: 'b', id: b.id, date: d, time: arrOf(b) || (P && d === (firstGame(b) || {}).date ? mcArrT(b) : '') || g[0].time, name: b.name, people: isClosed(b) ? '' : plTxt(b), ts: b.createdAt, go: `openDetail(${jsArg(b.id)})`,
         what: isClosed(b) ? `${IC('closed')} Uzavretá spoločnosť ${esc(closedRange(b).join('–'))}` : `${P ? pIc(b) + ' ' + esc(P.name) + ' · ' : ''}🔫 ${esc(gm)}` });
     });
     Object.keys(attrs || {}).forEach(id => {
       const a = attrs[id]; if (!a || a.pre !== true || !a.date || a.date < tk || attrDone(id) || seen.has(a.grp || id)) return;
       seen.add(a.grp || id);
-      const rows = attrGroupIds(id).map(k => ({ id: k, ...attrs[k] })).sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
-      out.push({ k: 'a', id, date: rows[0].date, time: rows[0].time, name: a.name, people: a.people ? String(a.people) : '?', ts: a.createdAt, go: `openAttr('${id}')`,
+      const rows = attrGroupIds(id).map(k => ({ ...attrs[k], id: k })).sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
+      out.push({ k: 'a', id, date: rows[0].date, time: rows[0].time, name: a.name, people: a.people ? String(a.people) : '?', ts: a.createdAt, go: `openAttr(${jsArg(id)})`,
         what: rows.map(x => `${tIc(x.what)} ${esc(attrLabel(x))} ${esc(showT(x.time))}–${esc(showT(attrEnd(x)))}`).join(', ') });
     });
     qList().filter(q => q.pre === true && !q.rezAttr && !String(q.note || '').startsWith('🎯') && (!q.reserveAt || bizOfTs(q.reserveAt).date >= tk)).filter(onePerGrp()).forEach(q => {
       const bt = q.reserveAt ? bizOfTs(q.reserveAt) : { date: tk, time: '' };
-      out.push({ k: 'q', id: q.id, date: bt.date, time: bt.time, name: q.name, people: qPeople(q), ts: q.createdAt, go: q.tableId ? `openTbl('${q.id}')` : `openQ('${q.id}')`,
-        what: q.tableId ? `${IC('table')} ${esc(qWhere(q))}` : q.type ? `${tIc(q.type)} ${esc(q.type)} <span class="mut">v Objednávkach</span>` : `${SEAT_TXT[q.seat] || '📌'} <span class="mut">v Objednávkach</span>` });
+      out.push({ k: 'q', id: q.id, date: bt.date, time: bt.time, name: q.name, people: qPeople(q), ts: q.createdAt, go: q.tableId ? `openTbl(${jsArg(q.id)})` : `openQ(${jsArg(q.id)})`,
+        what: q.tableId ? `${IC('table')} ${esc(qWhere(q))}` : q.type ? `${tIc(q.type)} ${esc(q.type)} <span class="mut">v Objednávkach</span>` : `${ownVal(SEAT_TXT, q.seat) || '📌'} <span class="mut">v Objednávkach</span>` });
     });
     return out.sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
   }
@@ -1299,7 +1344,7 @@
     const tk = todayKey(), dayTxt = d => d === tk ? 'Dnes' : d === addDays(tk, 1) ? 'Zajtra' : dayTitle(d);
     return `<details class="card pre2" ${preOpen ? 'open' : ''} ontoggle="preOpen=this.open"><summary>⏳ Predbežné – čakáme na vyjadrenie (${it.length})</summary>
       ${it.map(x => `<div class="pr"><div class="pn${x.go ? ' go' : ''}"${x.go ? ` onclick="${x.go}"` : ''}><b>${esc(dayTxt(x.date))}${x.time ? ' ' + esc(nightT(x.time)) : ''}</b> · <b>${esc(x.name)}</b>${x.people ? ` (${esc(x.people)})` : ''}<br><small>${x.what}${agoTxt(x.ts) ? ' · ' + agoTxt(x.ts) : ''}</small></div>
-        <div class="pa"><button class="btn sm" onclick="preYes('${x.k}','${x.id}')">✓ Súhlasia</button><button class="btn sm red" onclick="preNo('${x.k}','${x.id}')">✕ Nesúhlasia</button></div></div>`).join('')}
+        <div class="pa"><button class="btn sm" onclick="preYes(${jsArg(x.k)},${jsArg(x.id)})">✓ Súhlasia</button><button class="btn sm red" onclick="preNo(${jsArg(x.k)},${jsArg(x.id)})">✕ Nesúhlasia</button></div></div>`).join('')}
       <div class="hint" style="margin:8px 0 0"><a class="lnk" onclick="openCancList()">✕ Zrušené rezervácie – história (čo mali mať, kto zrušil) →</a></div>
     </details>`;
   }
@@ -1373,15 +1418,17 @@
   // Objednávky (✕ pri rezervácii s časom). Bez nových pravidiel sa uzol nedá čítať ani zapísať (zrOk = false) → zrušenie ide ako
   // doteraz, len bez záznamu. Telefón v zázname nie je (ten číta len vedúci v contacts) – kontakt zrušenej atrakcie / stola ostane,
   // kým neprejde deň rezervácie (cleanOrphans), aby jej vedúci vedel zavolať.
-  let zrB = {}, zrQ = {}, zrOk = null, cancOpen = false, zv = '';   // zv = otvorený záznam zrušenej atrakcie / stola (id v zrusene)
+  let zrB = Object.create(null), zrQ = Object.create(null), zrOk = null, cancOpen = false, zv = '';   // zv = otvorený záznam zrušenej atrakcie / stola (id v zrusene)
   const ZR_DAYS = 120;   // záznamy so starším dňom rezervácie vedúci zmaže (cleanOrphans)
   const Q_KEEP = ['name', 'tableId', 'tn', 'reserveAt', 'people', 'pg', 'note', 'join', 'grp', 'by', 'createdAt', 'pre', 'type', 'seat', 'stationId'];
   const A_KEEP = ['name', 'date', 'time', 'what', 'lbl', 'dur', 'st', 'people', 'note', 'grp', 'by', 'createdAt', 'pre'];
   const zrPick = (o, ks) => { const r = {}; ks.forEach(k => { const v = o && o[k]; if (v !== undefined && v !== null && v !== '') r[k] = v; }); return r; };
   const zrAll = () => { const q = env === 'live' ? zrB : zrQ;
     return Object.entries(zrB).filter(([, x]) => x && x.k !== 'q').concat(Object.entries(q).filter(([, x]) => x && x.k === 'q'))
-      .map(([id, x]) => ({ id, ...x })).filter(x => /^20\d\d-\d\d-\d\d$/.test(String(x.d || ''))); };
-  const zrRecs = x => Object.entries((x && x.rec) || {}).filter(([, r]) => r && typeof r === 'object').map(([id, r]) => ({ id, ...r }))
+      .map(([id, x]) => ({ ...x, id })).filter(x => /^20\d\d-\d\d-\d\d$/.test(String(x.d || ''))); };
+  // (2026-12-08) jeden zlý záznam nesmie zhodiť kreslenie Kalendára / Hárku: čas len platný HH:MM (inak showT → toMin padne na t.split), dĺžka len konečné číslo
+  // (2026-12-08b) rec zapisuje aj zariadenie v akomkoľvek tvare → polia upraví normRec (text / číslo), kľúče ako „constructor“ ostanú záznamom
+  const zrRecs = x => Object.entries(dictOf(x && x.rec, normRec)).map(([id, r]) => ({ ...r, id, time: typeof r.time === 'string' && hhmm(r.time) ? r.time : '', dur: typeof r.dur === 'number' ? numArg(r.dur) : 0 }))
     .sort((p, q) => (String(p.date || '') + (p.time || '') + (p.reserveAt || 0)).localeCompare(String(q.date || '') + (q.time || '') + (q.reserveAt || 0)));
   const zrPath = k => `${k === 'q' ? QC : base()}/zrusene/${firebase.database().ref('zrusene').push().key}`;
   const zrEntry = (k, o) => ({ k, at: firebase.database.ServerValue.TIMESTAMP, by: whoAmI() || 'zariadenie', src: 'rez', ...o, name: String(o.name || '').trim().slice(0, 80) || '?' });
@@ -1429,7 +1476,7 @@
     const from = x.src === 'obj' ? ' <span class="mut">· zrušené v Objednávkach</span>' : '';
     if (tb.length) return `${IC('table')} ${tb.length > 1 ? (tb.some(r => r.join === true) ? '🔗 ' : 'skupina stolov ') : 'stôl '}${esc(nm.join(' + ') || '?')}${from}`;
     const r0 = rs[0] || {};
-    return r0.type ? `${tIc(r0.type)} ${esc(r0.type)} <span class="mut">v Objednávkach</span>${from}` : `${SEAT_TXT[r0.seat] || '📌'} <span class="mut">v Objednávkach</span>${from}`;
+    return r0.type ? `${tIc(r0.type)} ${esc(r0.type)} <span class="mut">v Objednávkach</span>${from}` : `${ownVal(SEAT_TXT, r0.seat) || '📌'} <span class="mut">v Objednávkach</span>${from}`;
   }
   // riadky histórie: laser game zo samotných rezervácií, atrakcie a stoly zo záznamov
   function cancItems() {
@@ -1437,13 +1484,13 @@
     live().filter(b => b.status === 'cancelled').forEach(b => {
       const fg = firstGame(b);
       out.push({ key: 'b' + b.id, k: 'b', b, d: fg.date, t: fg.time, name: b.name, people: isClosed(b) ? '' : plTxt(b), pre: b.pre === true, what: bkWhatHtml(b),
-        wrote: { by: bkBy(b), at: b.createdAt }, canc: cancOf(b), go: `openDetail('${b.id}')` });
+        wrote: { by: bkBy(b), at: b.createdAt }, canc: cancOf(b), go: `openDetail(${jsArg(b.id)})` });
     });
     zrAll().filter(x => x.k === 'a' || x.k === 'q').forEach(x => {
       const rs = zrRecs(x), r0 = rs[0] || {}, ppl = rs.map(r => r.people || r.pg).find(Boolean);
       if (rs.some(r => (x.k === 'q' ? queueMap : attrs)[r.id])) return;   // v Objednávkach ju vrátili (↺ Vrátiť, to isté id) → už nie je zrušená
       out.push({ key: 'z' + x.id, k: x.k, d: x.d, t: x.t || '', name: x.name, people: ppl ? String(ppl) : '', pre: x.pre === true, what: zrWhatHtml(x),
-        wrote: { by: r0.by ? String(r0.by) : NO_BY, at: r0.createdAt }, canc: { by: x.by, at: x.at }, go: `openZr('${x.id}')` });
+        wrote: { by: r0.by ? String(r0.by) : NO_BY, at: r0.createdAt }, canc: { by: x.by, at: x.at }, go: `openZr(${jsArg(x.id)})` });
     });
     return out;
   }
@@ -1503,7 +1550,7 @@
   let tblPickG = null, tblGroupOrder = [];   // otvorená skupina (null = výber skupiny), poradie skupín z Objednávok (access/groupOrder)
   const tblGrpOf = id => { const t = tables.find(x => x.id === id); return t ? t.group || '' : null; };
   function tblGroups() {
-    const g = {};
+    const g = Object.create(null);   // (2026-12-08b) skupina stolov „constructor“ / „__proto__“ je obyčajná skupina
     tables.forEach(t => { (g[t.group || ''] = g[t.group || ''] || []).push(t); });
     const ix = n => n === '' ? 2e9 : (tblGroupOrder.indexOf(n) < 0 ? 1e9 : tblGroupOrder.indexOf(n));
     return { g, names: Object.keys(g).sort((a, b) => ix(a) - ix(b) || a.localeCompare(b, 'sk')) };
@@ -1528,7 +1575,7 @@
     return `<div class="tph"><span>${names.length > 1 ? `Skupina <b style="color:#fff">${esc(grp || 'Ostatné')}</b> – vyber stôl:` : 'Vyber stôl:'}</span>
         ${names.length > 1 ? '<button class="btn ghost sm" onclick="tblGrp(-1)">‹ Skupiny</button>' : ''}</div>
       <div class="tpk">${whole && g[grp].length > 1 ? `<button class="tpc grp${whole.on === grp ? ' on' : ''}" onclick="${whole.fn || 'pickTfWhole'}(${names.indexOf(grp)})"><b class="long">Celá skupina</b><small>${g[grp].length} ${plural(g[grp].length, 'stôl', 'stoly', 'stolov')}</small></button>` : ''}${g[grp].map(t => { const r = resOf(t.id);
-        return `<button class="tpc${selL.includes(t.id) || (whole && whole.on === grp && (!whole.ids || whole.ids.includes(t.id))) ? ' on' : ''}${r.length ? ' rz' : ''}" style="${colOf(t)}" onclick="${pick}('${t.id}')"><b>${selL.length > 1 && selL.includes(t.id) ? '🔗 ' : ''}${esc(t.name)}</b>
+        return `<button class="tpc${selL.includes(t.id) || (whole && whole.on === grp && (!whole.ids || whole.ids.includes(t.id))) ? ' on' : ''}${r.length ? ' rz' : ''}" style="${colOf(t)}" onclick="${pick}(${jsArg(t.id)})"><b>${selL.length > 1 && selL.includes(t.id) ? '🔗 ' : ''}${esc(t.name)}</b>
           ${r.length ? r.slice(0, 2).map(q => `<small class="r">${q.pre === true ? '⏳' : '📌'} ${esc(showT(qTime(q)))} ${esc(q.name)}</small>`).join('') + (r.length > 2 ? `<small class="r">+${r.length - 2}</small>` : '') : '<small>voľný</small>'}</button>`; }).join('')}</div>`;
   }
 
@@ -1607,7 +1654,7 @@
     if (people && !(people >= 1 && people <= 200)) return fail('Počet osôb 1–200.');
     const rec = { name, note: String(tf.note || '').trim().slice(0, 60), tableId: tf.tableId, people: people || null, reserveAt: dateAt(tf.date, bizTime(tf.time)), pre: tf.pre ? true : null };
     // vlastné záznamy pri úprave (spojené stoly: ktorý stôl už má svoj záznam)
-    const ownRecs = (liveIds || (tf.id ? [tf.id] : [])).filter(x => queueMap[x]).map(x => ({ id: x, ...queueMap[x] }));
+    const ownRecs = (liveIds || (tf.id ? [tf.id] : [])).filter(x => queueMap[x]).map(x => ({ ...queueMap[x], id: x }));
     const ownOf = tid => (ownRecs.find(r => r.tableId === tid) || {}).id || '';
     // ⏳ / 📌 iná rezervácia stola drží miesto (2026-12-04 aj bežná, nielen predbežná): pri skupine sa pozrie každý jej stôl
     // – bez načítaných rezervácií z Objednávok by kontrola nič nevidela, preto sa vtedy neuloží
@@ -1672,7 +1719,7 @@
     try {
       // ako v Objednávkach: pred zmazaním záznam do histórie poradovníka
       // (2026-10-31) aj celý záznam (q, qid) – v Objednávkach sa dá vrátiť (↺ Vrátiť)
-      const db = firebase.database(), u = {}, rec = {};
+      const db = firebase.database(), u = {}, rec = Object.create(null);   // (2026-12-08b) aj záznam s kľúčom „__proto__“ ostane v histórii
       sibs.forEach(({ id: x, ...r }) => { u[`queueLog/${db.ref('queueLog').push().key}`] = { name: r.name, type: r.type || '', tableId: r.tableId || null, ...(r.people ? { people: r.people } : {}), createdAt: r.createdAt || Date.now(), endedAt: Date.now(), action: 'removed', qid: x, q: r }; u[`queue/${x}`] = null;
         rec[x] = zrPick({ ...r, tn: tableName(r.tableId) }, Q_KEEP); });
       // 🕘 (2026-11-27) aj do histórie zrušených v Rezerváciách (stoly vždy laser/live – sú spoločné pre Test aj Ostré)
@@ -1703,7 +1750,7 @@
     if (a) {
       const g = a.grp || id;
       // atrakcie zo skupiny, ktoré už v Objednávkach odklikli, sa do úpravy neberú (uloženie by ich tam vrátilo)
-      const recs = Object.entries(attrs || {}).filter(([k, x]) => x && (x.grp || k) === g && (k === id || !attrDone(k))).map(([k, x]) => ({ id: k, ...x }))
+      const recs = Object.entries(attrs || {}).filter(([k, x]) => x && (x.grp || k) === g && (k === id || !attrDone(k))).map(([k, x]) => ({ ...x, id: k }))
         .sort((p, q) => (p.date + p.time).localeCompare(q.date + q.time));
       const c = contactAt(a.grp || id);   // 📞 (2026-11-26) kontakt atrakcií je pod grp, jedna atrakcia pod svojím id
       af = { who: id, grp: a.grp || '', ids: recs.map(r => r.id), date: a.date, name: a.name || '', people: a.people || '', note: a.note || '', pre: a.pre === true, err: '', phone: c.phone || '', email: c.email || '', cOk: contactsLoaded,
@@ -1834,7 +1881,7 @@
     if (!af || !af.ids.length || busyAct) return;
     const inQ = env === 'live' && af.ids.some(id => qOfAttr(id));
     if (!confirm(`Zmazať ${af.ids.length > 1 ? `všetky atrakcie (${af.ids.length})` : 'atrakciu'} – ${af.name}?${inQ ? ' Zmiznú aj z Objednávok.' : ''}${zrOk !== false ? ' Ostane v histórii (📃 Zoznam → ✕ Zrušené).' : ''}\n\n(Jednu z viacerých odoberieš tlačidlom „✕ Odobrať“ a Uložiť.)`)) return;
-    const u = {}, rec = {};
+    const u = {}, rec = Object.create(null);
     af.ids.forEach(id => { const a = attrs[id]; if (a) rec[id] = zrPick({ ...a, lbl: attrLabel(a) }, A_KEEP);
       u[`${base()}/attr/${id}`] = null; const q = env === 'live' ? qOfAttr(id) : null; if (q) u[`queue/${q.id}`] = null; });
     // 🕘 (2026-11-27) čo mala zrušená atrakcia mať – do histórie zrušených
@@ -1882,7 +1929,7 @@
     busyAct = true;
     const u = {}; u[`${base()}/bookings/${id}/status`] = 'cancelled'; freeSlotsPatch(u, id, b); tablePatch(u, id, b, true);
     // 🕘 (2026-11-27) do histórie kto a kedy zrušil; stôl zrušený spolu s ňou celý (v rezervácii po ňom nič neostane)
-    const fg = firstGame(b), tqs = tableQsOf(b).filter(x => u[`queue/${x.id}`] === null), rec = {};
+    const fg = firstGame(b), tqs = tableQsOf(b).filter(x => u[`queue/${x.id}`] === null), rec = Object.create(null);
     tqs.forEach(x => { rec[x.id] = zrPick({ ...x, tn: tableName(x.tableId) }, Q_KEEP); });
     if (fg) u[zrPath('b')] = zrEntry('b', { d: fg.date, t: fg.time, name: b.name, ref: id, ...(b.pre === true ? { pre: true } : {}),
       ...(tqs.length ? { rec } : {}) });
@@ -1934,7 +1981,7 @@
   function closedConflicts(d, fromM, toM, selfId) {
     const times = closedTimes(fromM, toM), byB = {};
     times.forEach(t => { const o = busyBy(d, t, selfId); if (o) (byB[o] = byB[o] || []).push(t); });
-    const parties = Object.keys(byB).map(id => { const b = bookings[id] || {}, g = gamesOf({ id, ...b }).filter(x => x.date === d && toMin(x.time) < toM && toMin(x.time) + BLOCK > fromM).map(x => showT(x.time));
+    const parties = Object.keys(byB).map(id => { const b = bookings[id] || {}, g = gamesOf({ ...b, id }).filter(x => x.date === d && toMin(x.time) < toM && toMin(x.time) + BLOCK > fromM).map(x => showT(x.time));
       return `${isPre(b) ? '⏳ ' : ''}🔫 ${b.name || 'iná partia'} (${g.join(', ') || byB[id].map(showT).join(', ')})`; });
     const tbl = qList().filter(q => q.tableId && qDay(q, d) && toMin(qTime(q)) >= fromM && toMin(qTime(q)) < toM).map(q => `${q.pre === true ? '⏳ ' : ''}🪑 ${tableName(q.tableId) || 'stôl'} ${q.name} (${showT(qTime(q))})`);
     const at = attrList(d).filter(a => toMin(a.time) < toM && toMin(attrEnd(a)) > fromM).map(a => `${a.pre === true ? '⏳ ' : ''}🎮 ${attrLabel(a)} ${a.name} (${showT(a.time)})`);
@@ -1951,7 +1998,7 @@
       <label class="f">Názov akcie (nepovinné)</label><input id="cName" maxlength="80" enterkeyhint="done" value="${esc(cf.name)}" placeholder="napr. narodeniny, Firma XY" oninput="cfSet('name',this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}">
       <label class="f">Poznámka</label><textarea id="cNote" maxlength="400" oninput="cfSet('note',this.value)" placeholder="napr. počet ľudí, kontakt, záloha…">${esc(cf.note)}</textarea>
       <p class="hint" style="margin:6px 0">Bez názvu sa uloží ako „Uzavretá spoločnosť“. Čas „do“ 00:00–02:00 = po polnoci, neskôr sa nedá.</p>
-      ${preSegHtml('cf', cf.pre, true)}
+      ${cf.id && bookings[cf.id] && bookings[cf.id].status === 'arrived' ? '<p class="hint" style="margin:6px 0">🚶 Už prišli – ⏳ predbežná sa tu už nedá zapnúť ani vypnúť.</p>' : preSegHtml('cf', cf.pre, true)}
       ${cf.warn ? `<div class="warn" style="margin:8px 0">${cf.warn}</div>` : ''}
       <div class="err">${esc(cf.err)}</div>
       <div class="acts"><button class="btn" id="cSaveBtn" onclick="saveClosed()">${cf.id ? 'Uložiť zmeny' : cf.pre ? '⏳ Predbežne vyrezervovať' : '🔒 Vyrezervovať'}</button>${cf.id ? '<button class="btn ghost" style="color:var(--red)" onclick="cancelClosed()">✕ Zrušiť uzavretú</button>' : ''}<button class="btn ghost" onclick="closeOv()">Zavrieť</button></div>
@@ -1978,14 +2025,20 @@
     const free = c.times;
     const db = firebase.database(), id = cf.id || db.ref(`${base()}/bookings`).push().key, old = cf.id ? (bookings[cf.id] || {}) : null, u = {};
     const games = {}; free.forEach(t => { games[rawKey(d, t)] = true; });
-    u[`${base()}/bookings/${id}`] = { name, players: 1, games, consent: true, createdAt: old && old.createdAt ? old.createdAt : firebase.database.ServerValue.TIMESTAMP,
-      status: 'confirmed', source: 'admin', ...(old ? (old.by ? { by: old.by } : {}) : { by: whoAmI() }), pkg: CLOSED_PKG, ...(note ? { note } : {}), ...(cf.pre ? { pre: true } : {}) };
+    // (2026-12-08) úprava ako v bežnom formulári (saveForm): prišlá ostane prišlá aj s 🏁 pri hrách, ktoré ostali; zrušená sa úpravou znova obnoví;
+    // čo formulár uzavretej nemení (stôl, zmena cez e-mail…), ostane. Predtým sa celý záznam prepísal na confirmed bez played.
+    // (2026-12-08b) pri prišlej sa ⏳ nemení (prepínač je skrytý): uloží sa pôvodné pre; toast ukáže to, čo bude vidieť (prišlá nie je predbežná)
+    const arrived = !!old && old.status === 'arrived', pre = arrived ? old.pre === true : !!cf.pre, played = {};
+    if (old && old.played && typeof old.played === 'object') Object.keys(old.played).forEach(k => { if (hasOwn(games, k) && old.played[k] === true) played[k] = true; });
+    u[`${base()}/bookings/${id}`] = { ...(old ? zrPick(old, ['tableQ', 'offerPick', 'ch', 'chA', 'chOld']) : {}), name, players: 1, games, consent: true, createdAt: old && old.createdAt ? old.createdAt : firebase.database.ServerValue.TIMESTAMP,
+      status: arrived ? 'arrived' : 'confirmed', source: 'admin', ...(old ? (old.by ? { by: old.by } : {}) : { by: whoAmI() }), pkg: CLOSED_PKG, ...(note ? { note } : {}),
+      ...(pre ? { pre: true } : {}), ...(Object.keys(played).length ? { played } : {}) };
     if (old) gamesOf(old).forEach(g => { if (!games[g.key]) { const rd = g.key.slice(0, 10), hm = g.key.slice(11); if ((slots[rd] || {})[hm] === id) u[`${base()}/slots/${rd}/${hm}`] = null; } });
     Object.keys(games).forEach(k => { u[`${base()}/slots/${k.slice(0, 10)}/${k.slice(11)}`] = id; });
     busyAct = true;
     const c0 = cf;   // okno sa môže počas ukladania zavrieť
-    try { await updBy(u); busyAct = false; toast(`${c0.pre ? '⏳ Predbežne vyrezervované' : '🔒 Vyrezervované'} ${closedRange({ games }).join('–')} ✓`); sheetDay = d; calMonth = d.slice(0, 7); if (cf === c0) cf = null; render(); }
-    catch (e) { busyAct = false; console.error('[uzavretá]', e); const m = isPerm(e) && c0.pre ? 'Firebase to nedovolil – treba vložiť nové pravidlá (firebase-rules.json): pribudla predbežná rezervácia.' : 'Nepodarilo sa uložiť, skús znova.'; if (cf === c0) fail(m); else toast(m); }
+    try { await updBy(u); busyAct = false; toast(`${pre && !arrived ? '⏳ Predbežne vyrezervované' : '🔒 Vyrezervované'} ${closedRange({ games }).join('–')} ✓`); sheetDay = d; calMonth = d.slice(0, 7); if (cf === c0) cf = null; render(); }
+    catch (e) { busyAct = false; console.error('[uzavretá]', e); const m = isPerm(e) && pre ? 'Firebase to nedovolil – treba vložiť nové pravidlá (firebase-rules.json): pribudla predbežná rezervácia.' : 'Nepodarilo sa uložiť, skús znova.'; if (cf === c0) fail(m); else toast(m); }
   }
   async function cancelClosed() {
     blurNow();
@@ -1999,7 +2052,7 @@
     if (b && isClosed(b)) return openClosed(id);
     sel = '';
     if (b) {
-      const fg = firstGame(b) || {}, c = contactOf({ id, ...b });
+      const fg = firstGame(b) || {}, c = contactOf({ ...b, id });
       f = { id, pkg: isMc(b) ? b.pkg : 'laser', day: fg.date || sheetDay, mStart: b.mStart || fg.time || '16:00', mOrder: b.mOrder === 'attr' ? 'attr' : 'games',
         aFrom: hhmm(b.aFrom) ? b.aFrom : '', aTo: hhmm(b.aFrom) && hhmm(b.aTo) ? b.aTo : '',
         name: b.name || '', phone: c.phone, email: c.email, cOk: contactsLoaded, players: +b.players > 0 ? b.players : '?', seat: b.seat || '', note: b.note || '',
@@ -2230,13 +2283,13 @@
     const dayBk = live().filter(b => b.status !== 'cancelled' && gamesOf(b).some(g => g.date === d));
     const ppl = dayBk.reduce((s, b) => s + (isClosed(b) ? 0 : +b.players || 0), 0), nNew = dayBk.filter(b => (b.status || 'new') === 'new' && !isPre(b)).length, nPre = dayBk.filter(isPre).length;
     const quick = [0, 1, 2, 3, 4, 5, 6].map(n => { const k = addDays(tk, n), x = new Date(k + 'T12:00:00');
-      return `<button class="chip${k === d ? ' on' : ''}" onclick="goDay('${k}')">${n === 0 ? 'Dnes' : n === 1 ? 'Zajtra' : DAY_NAMES[x.getDay()].slice(0, 2) + ' ' + x.getDate() + '.'}</button>`; }).join('');
+      return `<button class="chip${k === d ? ' on' : ''}" onclick="goDay(${jsArg(k)})">${n === 0 ? 'Dnes' : n === 1 ? 'Zajtra' : DAY_NAMES[x.getDay()].slice(0, 2) + ' ' + x.getDate() + '.'}</button>`; }).join('');
     const row = t => {
       const its = rows[t] || [], past = d < tk || (d === tk && toMin(t) + B.step <= nowMin);
       const mc = its.some(x => isMc(x.b)), one = its.length === 1 ? its[0].b.id : '';
-      const click = one ? `openDetail('${one}')` : (its.length ? '' : `openForm('',{day:'${d}',time:'${t}'})`);
+      const click = one ? `openDetail(${jsArg(one)})` : (its.length ? '' : `openForm('',{day:${jsArg(d)},time:${jsArg(t)}})`);
       const multi = new Set(its.map(x => x.b.id)).size > 1;   // viac partií v jednom riadku → farebný pásik pri každom mene
-      const cell = (fn, mark) => its.map(x => `<span class="it${x.ev ? ' ev' : ''}${mark && multi && pc[x.b.id] ? ' pc' : ''}"${mark && multi && pc[x.b.id] ? ` style="--ic:${pc[x.b.id]}"` : ''} onclick="event.stopPropagation();openDetail('${x.b.id}')">${fn(x)}</span>`).join('');
+      const cell = (fn, mark) => its.map(x => `<span class="it${x.ev ? ' ev' : ''}${mark && multi && pc[x.b.id] ? ' pc' : ''}"${mark && multi && pc[x.b.id] ? ` style="--ic:${pc[x.b.id]}"` : ''} onclick="event.stopPropagation();openDetail(${jsArg(x.b.id)})">${fn(x)}</span>`).join('');
       const c = its.length ? pc[its[0].b.id] : '', onlyEv = its.length && its.every(x => x.ev);   // len príchod / atrakcie balíčka – laser game voľný
       // (2026-10-31) celý riadok vo farbe partie (riadok len s príchodom / atrakciami balíčka slabšie)
       return `<div class="sr${t.endsWith(':00') ? ' hour' : ''}${its.length ? (onlyEv ? ' evo' : ' has') : ''}${mc ? ' mc' : ''}${past ? ' past' : ''}${its.some(x => isPre(x.b)) ? ' pre' : ''}"${c ? ` style="--pc:${c};--pcb:${c}${onlyEv ? '1f' : '4a'}"` : ''}${click ? ` onclick="${click}"` : ''}>
@@ -2276,7 +2329,7 @@
     const attrs = mcs.filter(b => pkgOf(b).attrMin).map(b => ({ b, a: mcAttr(b) }));
     const overlap = attrs.some((x, i) => attrs.some((y, j) => j > i && x.a.from < y.a.to && y.a.from < x.a.to));
     return `${d === todayKey() ? nowBoxHtml() : ''}${attrs.length ? `<div class="card attr"><b>🎁 Balíčky – ako idú po sebe</b>${overlap ? '<div class="err" style="margin-top:6px">❗ Atrakcie dvoch skupín sa prekrývajú – budú obsadené naraz.</div>' : ''}
-        ${attrs.map(({ b, a }) => `<div class="ln" onclick="openDetail('${b.id}')">${pIc(b)} <b>${esc(b.name)}</b> (${esc(plTxt(b))}) · ${esc(pkgOf(b).name)}${b.seat ? ` · 📍 ${esc(b.seat)}` : ''}${flagsHtml(b, d)}<br>
+        ${attrs.map(({ b, a }) => `<div class="ln" onclick="openDetail(${jsArg(b.id)})">${pIc(b)} <b>${esc(b.name)}</b> (${esc(plTxt(b))}) · ${esc(pkgOf(b).name)}${b.seat ? ` · 📍 ${esc(b.seat)}` : ''}${flagsHtml(b, d)}<br>
           <span style="color:#d9c2ff">${pkgPlanHtml(b, d, a)}</span></div>`).join('')}</div>` : ''}
       <div class="side2">${tableBoxHtml(d)}${attrBoxHtml(d)}</div>`;
   }
@@ -2295,7 +2348,7 @@
   }
   function offerTagHtml(b, d, time) {
     const oi = offerInfo(b, d);
-    return oi ? ` <span class="tag offer" title="ponuka ${oi.name}">🎁 ${oi.name}${oi.free.includes(time) ? ' · zadarmo' : ''}</span>` : '';
+    return oi ? ` <span class="tag offer" title="ponuka ${esc(oi.name)}">🎁 ${esc(oi.name)}${oi.free.includes(time) ? ' · zadarmo' : ''}</span>` : '';
   }
 
   // ---- 🗓 kalendár (mesiac) + tabuľka dňa ----
@@ -2327,7 +2380,7 @@
       const k = `${y}-${pad(mo)}-${pad(n)}`, s = st[k], closed = !hoursFor(k), ex = extraCnt[k] || { a: 0, t: 0 };
       // atrakcie aj z Objednávok (🎮) a rezervované stoly (🪑) – aby bolo v kalendári vidno všetko, čo je v ten deň
       const an = attrList(k).length + ex.a, tn = ex.t;
-      cells += `<button class="cd${k === tk ? ' today' : ''}${k === sheetDay ? ' on' : ''}${closed ? ' closed' : ''}${k < tk ? ' past' : ''}" onclick="goDay('${k}')">
+      cells += `<button class="cd${k === tk ? ' today' : ''}${k === sheetDay ? ' on' : ''}${closed ? ' closed' : ''}${k < tk ? ' past' : ''}" onclick="goDay(${jsArg(k)})">
         <span class="dn">${n}</span>${s ? `<span class="cnt">${s.n}${s.fresh ? ' 🆕' : ''}</span>` : closed && !an && !tn ? '<span class="cl">zatv.</span>' : ''}${an || tn ? `<span class="acnt">${an ? `🎮${an}` : ''}${an && tn ? ' ' : ''}${tn ? `🪑${tn}` : ''}</span>` : ''}${closedDays.has(k) ? '<span class="ccl">🔒 uzavr.</span>' : ''}${preDays.has(k) ? '<span class="cpre">⏳ predb.</span>' : ''}</button>`;
     }
     return `<div class="cal">${['Po', 'Ut', 'St', 'Št', 'Pi', 'So', 'Ne'].map(x => `<span class="cw">${x}</span>`).join('')}${cells}</div>`;
@@ -2361,14 +2414,14 @@
     // (2026-10-31) celý riadok vo farbe partie (stav ukazuje štítok), príchod / atrakcie balíčka slabšie
     const pcs = (id, a) => pc[id] ? ` style="--pc:${pc[id]};--pcb:${pc[id]}${a}"` : '';
     const evRow = (e, past) => `<tr class="evr${past}${pc[e.b.id] ? ' pcol' : ''}"${pcs(e.b.id, '1f')}><td class="t">${showT(e.time)}</td>
-      <td colspan="${cols - 1}"><a class="nm" onclick="openDetail('${e.b.id}')">${esc(e.b.name)}</a> · ${evText(e)} <small class="mut">· ${!e.P ? `🔫 prvá hra ${showT(firstGame(e.b).time)}` : `${pIc(e.b)} ${esc(e.P.name)}${e.ev !== 'arr' ? ', po laser game' : e.a ? ', laser game až po atrakciách' : ''}`}</small></td></tr>`;
+      <td colspan="${cols - 1}"><a class="nm" onclick="openDetail(${jsArg(e.b.id)})">${esc(e.b.name)}</a> · ${evText(e)} <small class="mut">· ${!e.P ? `🔫 prvá hra ${showT(firstGame(e.b).time)}` : `${pIc(e.b)} ${esc(e.P.name)}${e.ev !== 'arr' ? ', po laser game' : e.a ? ', laser game až po atrakciách' : ''}`}</small></td></tr>`;
     const row = t => (evs[t] || []).map(e => evRow(e, isPast(e.time) ? ' past' : '')).join('') + rowG(t);
     const rowG = t => {
       const bs = starts[t] || [], past = isPast(t) ? ' past' : '';
       if (!bs.length) {
         const by = busyBy(d, t, null), bb = by && bookings[by];
         if (by) return `<tr class="blk${past}"><td class="t">${showT(t)}</td><td colspan="${cols - 1}" class="mut">— obsadené (hrá ${bb ? esc(bb.name) : 'iná partia'} + výmena)</td></tr>`;
-        return `<tr class="free${past}"><td class="t">${showT(t)}</td><td colspan="${cols - 2}" class="mut">voľné</td><td class="ac"><button class="btn sm ghost" onclick="openForm('',{day:'${d}',time:'${t}'})">+ Pridať</button></td></tr>`;
+        return `<tr class="free${past}"><td class="t">${showT(t)}</td><td colspan="${cols - 2}" class="mut">voľné</td><td class="ac"><button class="btn sm ghost" onclick="openForm('',{day:${jsArg(d)},time:${jsArg(t)}})">+ Pridať</button></td></tr>`;
       }
       return bs.map(b => {
         const st = stOf(b), g = gamesOf(b), n = g.findIndex(x => x.date === d && x.time === t) + 1;
@@ -2376,14 +2429,14 @@
         const sub = [b.seat ? `📍 ${esc(b.seat)}` : '', tq ? `🪑 ${esc(tblTxtOf(tq))}${tq.reserveAt ? ' od ' + new Date(tq.reserveAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) : ''}` : '',
           b.note ? `<span class="nt">📝 ${esc(b.note)}</span>` : ''].filter(Boolean).join(' · ');
         return `<tr class="bkr st-${st}${isMc(b) ? ' mc' : ''}${pl ? ' played' : ''}${past}${pc[b.id] ? ' pcol' : ''}"${pcs(b.id, '4a')}><td class="t">${showT(t)}${pl ? ' 🏁' : ''}</td>
-          <td><a class="nm" onclick="openDetail('${b.id}')">${isClosed(b) ? '🔒 ' : isMc(b) && b.mOrder !== 'attr' && n === 1 && !arrOf(b) ? '🚪 ' : ''}${esc(b.name)}</a>${flagsHtml(b, d)}${isClosed(b) ? ' <span class="pk cl">Uzavretá spoločnosť</span>' : ''}${g.length > 1 && !isClosed(b) ? ` <small class="mut">${n}/${g.length}</small>` : ''}${isMc(b) ? ` <span class="tag mc">${pIc(b)} ${esc(pkgOf(b).name)}</span>` : ''}${offerTagHtml(b, d, t)}
+          <td><a class="nm" onclick="openDetail(${jsArg(b.id)})">${isClosed(b) ? '🔒 ' : isMc(b) && b.mOrder !== 'attr' && n === 1 && !arrOf(b) ? '🚪 ' : ''}${esc(b.name)}</a>${flagsHtml(b, d)}${isClosed(b) ? ' <span class="pk cl">Uzavretá spoločnosť</span>' : ''}${g.length > 1 && !isClosed(b) ? ` <small class="mut">${n}/${g.length}</small>` : ''}${isMc(b) ? ` <span class="tag mc">${pIc(b)} ${esc(pkgOf(b).name)}</span>` : ''}${offerTagHtml(b, d, t)}
             ${sub ? `<span class="sub" title="${esc([b.seat, b.note].filter(Boolean).join(' · '))}">${sub}</span>` : ''}</td>
           <td><b>${isClosed(b) ? '—' : esc(plTxt(b))}</b></td>
           ${contact ? `<td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : '<span class="mut">—</span>'}</td>
           <td class="em">${c.email ? `<a href="${esc(mailHref(c.email))}">${esc(c.email)}</a>` : '<span class="mut">—</span>'}</td>` : ''}
           <td>${pl ? '<span class="tag played" style="margin:0">🏁 odohratá</span>' : `<span class="tag ${st}" style="margin:0">${STATUS[st]}</span>`}</td>
-          <td class="ac">${st === 'pre' ? `<button class="btn sm" onclick="preYes('b','${b.id}')">✓ Súhlasia</button> ` : st === 'new' ? `<button class="btn sm" onclick="setStatus('${b.id}','confirmed')">✓ Potvrdiť</button> ` : ''}<button class="btn sm ${pl ? 'ghost' : 'ok'}" onclick="togglePlayed('${b.id}','${key}')">${pl ? '↺ Neodohratá' : '🏁 Odohratá'}</button>
-            <button class="btn sm ghost more" title="Ďalšie: poznámka, upraviť, zrušiť…" onclick="openMore('${b.id}','${t}')">⋯</button></td></tr>`;
+          <td class="ac">${st === 'pre' ? `<button class="btn sm" onclick="preYes('b',${jsArg(b.id)})">✓ Súhlasia</button> ` : st === 'new' ? `<button class="btn sm" onclick="setStatus(${jsArg(b.id)},'confirmed')">✓ Potvrdiť</button> ` : ''}<button class="btn sm ${pl ? 'ghost' : 'ok'}" onclick="togglePlayed(${jsArg(b.id)},${jsArg(key)})">${pl ? '↺ Neodohratá' : '🏁 Odohratá'}</button>
+            <button class="btn sm ghost more" title="Ďalšie: poznámka, upraviť, zrušiť…" onclick="openMore(${jsArg(b.id)},${jsArg(t)})">⋯</button></td></tr>`;
       }).join('');
     };
     return `<div class="dayhead" style="margin-top:14px">
@@ -2424,7 +2477,7 @@
           return `<div class="gr${pl ? ' done' : ''}${i === nextI ? ' now' : ''}">
             <span class="gt${toMin(r.time) >= 1440 ? ' late' : ''}">${showT(r.time)}</span>
             <span class="gn"><b>${isPre(r.b) ? '⏳ ' : ''}${esc(r.b.name)}</b>${w ? `<small>${w}</small>` : ''}</span>
-            <button class="gbtn" onclick="togglePlayed('${r.b.id}','${r.key}')">${pl ? '✓ Odohraté' : '🏁 Odohraté'}</button></div>`; }).join('')}
+            <button class="gbtn" onclick="togglePlayed(${jsArg(r.b.id)},${jsArg(r.key)})">${pl ? '✓ Odohraté' : '🏁 Odohraté'}</button></div>`; }).join('')}
         ${rows.length || closed.length ? '' : '<div class="gc">V tento deň nie je žiadna hra.</div>'}
       </div>
       <p class="empty" style="font-size:12px">Po hre ťukni 🏁 Odohraté. Ťukol si omylom? Ťukni znova a hra sa vráti.</p>`;
@@ -2798,7 +2851,7 @@
     const has = e => { const w = rezWho(), k = encName(e.name); return w ? w[k] === true : (rezAll() && !(hubAccess.e && hubAccess.e[k] && hubAccess.e[k].rezervacie === false)); };
     const nOn = emps.filter(has).length;
     const who = secHtml('who', '👥', 'Kto vidí rezervácie', !emps.length ? 'načítavam…' : nOn ? nOn + ' ' + plural(nOn, 'človek', 'ľudia', 'ľudí') : 'len vedúci', `
-        ${emps.length ? `<div class="who">${emps.map(e => `<label class="chk"><input type="checkbox" ${has(e) ? 'checked' : ''} onchange="setRezPerson(decodeURIComponent('${encodeURIComponent(e.name)}'),this.checked)"> ${esc(e.name)}</label>`).join('')}</div>
+        ${emps.length ? `<div class="who">${emps.map(e => `<label class="chk"><input type="checkbox" ${has(e) ? 'checked' : ''} onchange="setRezPerson(${jsArg(e.name)},this.checked)"> ${esc(e.name)}</label>`).join('')}</div>
           <div class="acts" style="margin-top:8px"><button class="btn ghost sm" onclick="setRezEveryone(true)">Zaškrtnúť všetkých</button><button class="btn ghost sm" onclick="setRezEveryone(false)">🔐 Len vedúci</button></div>`
           : '<p class="hint" style="margin:0">Načítavam zamestnancov…</p>'}
         <p class="hint" style="margin:8px 0 0">Zaškrtnutý človek uvidí na úvode dlaždicu 🎯 Rezervácie, hárok, kalendár a zoznam a môže rezervovať a označovať 🚶 prišli / 🏁 odohraté. Telefón, e-mail, nastavenia a mazanie má len vedúci. Nový zamestnanec prístup nemá, kým ho tu nezaškrtneš.</p>`);
@@ -2840,9 +2893,9 @@
       ${secHtml('hours', '🕐', 'Otváracie hodiny', `kedy sa dá rezervovať · ${nOpen ? `otvorené ${nOpen} ${plural(nOpen, 'deň', 'dni', 'dní')} v týždni` : 'všetky dni zatvorené'}${fNights.length ? ' · 🌙 ' + fNights.map(i => DAY_SHORT[i]).join(', ') + ' po polnoci' : ''}${hWarn ? warnSub('skontroluj') : ''}`,
         `${hours}<p class="hint" style="margin:6px 0 0">Koniec 00:15–02:00 patrí ešte k tomuto dňu (piatok 15:00–02:00 = aj noc z piatka na sobotu). Posledná hra začína tak, aby skončila do zatvorenia (hra ${esc(c.game)} min). Na webe sa časy po polnoci ukážu až s pluginom 1.9.5, dovtedy web ponúka najviac do polnoci. V appke môžeš po polnoci zapisovať do 02:00 vždy, keď je deň otvorený aspoň do polnoci.</p>`)}
       ${secHtml('off', '📅', 'Dni voľna (zatvorené)', offs.length ? `${offs.length} ${plural(offs.length, 'deň', 'dni', 'dní')}: ${esc(offs.slice(0, 3).map(k => dayTitle(k)).join(', '))}${offs.length > 3 ? ' …' : ''}` : 'žiadne', `
-        <div class="chips">${offs.length ? offs.map(k => `<button class="chip" onclick="cfgDelOff('${k}')">${esc(dayTitle(k))} ${k.slice(0, 4)} ✕</button>`).join('') : '<span class="mut" style="font-size:14px">žiadne</span>'}</div>
+        <div class="chips">${offs.length ? offs.map(k => `<button class="chip" onclick="cfgDelOff(${jsArg(k)})">${esc(dayTitle(k))} ${esc(k.slice(0, 4))} ✕</button>`).join('') : '<span class="mut" style="font-size:14px">žiadne</span>'}</div>
         ${oldOffs ? `<p class="hint">+ ${oldOffs} starších (už prešli)</p>` : ''}
-        <div class="row2"><input id="cOff" type="date" min="${tk}"><button class="btn ghost" onclick="cfgAddOff()">+ Pridať deň voľna</button></div>`)}
+        <div class="row2"><input id="cOff" type="date" min="${esc(tk)}"><button class="btn ghost" onclick="cfgAddOff()">+ Pridať deň voľna</button></div>`)}
       ${secHtml('games', '⏱', 'Hry a časy', esc(`hra ${c.game} min · začiatky každých ${c.step} min`), `<div class="row2">
         ${num('step', 'Krok – začiatky hier každých (min)', 'napr. 20 → 15:00, 15:20, 15:40…')}
         ${num('game', 'Dĺžka hry (min)')}
@@ -2857,7 +2910,7 @@
         <div class="seg" style="flex-wrap:wrap"><button class="${c.stepOrder !== 'term' ? 'on' : ''}" onclick="cfgSetR('stepOrder','players')">👥 Najprv počet hráčov</button><button class="${c.stepOrder === 'term' ? 'on' : ''}" onclick="cfgSetR('stepOrder','term')">📅 Najprv termín</button></div>
         <p class="hint" style="margin:0">Zákazník uvidí: <b>${esc(webStepsTxt(c))}</b></p>`)}
       ${secHtml('webpkg', '🎁', 'Balíčky na webe', (webOn.length ? webOn.map(id => esc(pkgs()[id].name)).join(', ') : 'žiadny') + (pkOk === false ? warnSub('chýbajú pravidlá') : ''), `
-        ${Object.entries(pkgs()).map(([id, p]) => `<label class="chk" style="margin:6px 0"><input type="checkbox" ${c.webPkgs[id] ? 'checked' : ''} onchange="cfgWebPkg('${id}',this.checked)"><span>${esc(p.icon)} <b>${esc(p.name)}</b> <span class="mut">· ${p.games} ${plural(p.games, 'hra', 'hry', 'hier')}${p.attrMin ? ` + ${esc(p.attrText)} ${p.attrMin} min` : ''} · na webe ${p.webMin || c.minPlayers}–${p.webMax || c.maxPlayers} ľudí</span></span></label>`).join('')}
+        ${Object.entries(pkgs()).map(([id, p]) => `<label class="chk" style="margin:6px 0"><input type="checkbox" ${c.webPkgs[id] ? 'checked' : ''} onchange="cfgWebPkg(${jsArg(id)},this.checked)"><span>${esc(p.icon)} <b>${esc(p.name)}</b> <span class="mut">· ${esc(p.games)} ${plural(p.games, 'hra', 'hry', 'hier')}${p.attrMin ? ` + ${esc(p.attrText)} ${esc(p.attrMin)} min` : ''} · na webe ${esc(p.webMin || c.minPlayers)}–${esc(p.webMax || c.maxPlayers)} ľudí</span></span></label>`).join('')}
         <p class="hint" style="margin:8px 0 0">Zaškrtnutý balíček si zákazník vyberie hneď v 1. kroku („Čo si rezervujete“), zvolí len začiatok a web sám rozpíše hry (každá o ${esc(Math.max(+c.rest || 0, (+c.game || 15) + (+c.change || 0)))} min) a ukáže čas atrakcií. Dva balíčky s atrakciami naraz web nepustí. Ikonku, názov, hry, atrakcie a popis pre zákazníka upravíš hore v 🎁 Balíčky, nový pridáš cez ➕ Pridať balíček.</p>
         ${pkOk === false ? '<div class="warn" style="margin:8px 0 0">⚠ Kým nie sú vo Firebase vložené nové pravidlá (firebase-rules.json – pribudlo „pk“), balíček sa na webe rezervovať nedá. Najprv pravidlá, potom zaškrtni.</div>' : ''}`)}
       ${secHtml('self', '🔁', 'Zmena a zrušenie zákazníkom', (c.selfOn ? `do ${esc(c.selfHours)} h pred hrou` : 'vypnuté') + (selfWarn ? warnSub('skontroluj') : ''), `
@@ -2943,7 +2996,7 @@
   function cardHtml(b) {
     const st = stOf(b), g = gamesOf(b);
     const times = g.map(x => x.date === firstGame(b).date ? nightT(x.time) : `${dayTitle(x.date)} ${nightT(x.time)}`).join(' · ');   // (2026-11-08) 🌙 po polnoci
-    return `<div class="card bk st-${st}${isMc(b) ? ' mc' : ''}" onclick="openDetail('${b.id}')">
+    return `<div class="card bk st-${st}${isMc(b) ? ' mc' : ''}" onclick="openDetail(${jsArg(b.id)})">
       <b style="font-size:16px">${esc(b.name)}</b> <span class="tag ${st}">${STATUS[st]}</span>${custMoved(b) ? '<span class="tag new">✎ zmenil zákazník</span>' : ''}${isMc(b) ? `<span class="tag mc">${pIc(b)} ${esc(pkgOf(b).name)}</span>` : ''}
       <div class="times">${arrOf(b) ? `🚪 ${esc(showT(arrOf(b)))} · ` : ''}🕹 ${esc(times)} · 👥 ${esc(plTxt(b))}${b.seat ? ` · 📍 ${esc(b.seat)}` : ''}</div></div>`;
   }
@@ -2976,7 +3029,7 @@
   function openQ(id) { if (!queueMap[id]) return; sel = ''; f = null; af = null; tf = null; cf = null; more = null; qv = id; render(); }
   function qViewHtml(q) {
     const s = q.stationId ? stationOf(q.stationId) : null;
-    const what = q.tableId ? `🪑 ${esc(qWhere(q))}` : q.type ? `${tIc(q.type)} ${esc(s ? stLabel(s) : q.type)}` : `${SEAT_TXT[q.seat] || '📌'} miesto`;
+    const what = q.tableId ? `🪑 ${esc(qWhere(q))}` : q.type ? `${tIc(q.type)} ${esc(s ? stLabel(s) : q.type)}` : `${ownVal(SEAT_TXT, q.seat) || '📌'} miesto`;
     const when = q.reserveAt ? `${esc(dayTitle(bizOfTs(q.reserveAt).date))} <b>${esc(showT(qTime(q)))}</b>` : 'bez času – čaká v poradovníku';
     return `<div class="ov" onclick="ovBg(event)"><div class="box">
       <button class="x" onclick="closeOv()">✕</button>
@@ -3003,7 +3056,7 @@
         ${isClosed(b) ? '🔒 celý laser game je v tom čase len pre nich<br>' : `👥 ${+b.players > 0 ? `<b>${esc(b.players)}</b> ${plural(+b.players, 'osoba', 'osoby', 'osôb')}` : '<b>?</b> počet osôb neuviedli'}${b.seat ? ` · 📍 <b>${esc(b.seat)}</b>` : ''}<br>`}
         ${!mc && arrOf(b) ? `🚪 príchod <b>${esc(showT(arrOf(b)))}</b><br>` : ''}
         🕹 ${[...new Set(g.map(x => x.date))].map(dd => `${esc(dayTitle(dd))}: <b>${g.filter(x => x.date === dd).map(x => nightT(x.time)).join(' · ')}</b>`).join('; ')} <span style="color:var(--muted)">(${g.length} ${plural(g.length, 'hra', 'hry', 'hier')}${g.some(x => isPlayed(b, x.key)) ? `, odohraté ${g.filter(x => isPlayed(b, x.key)).length}` : ''})</span>
-        ${st !== 'cancelled' ? `<div class="games">${g.map(x => `<button class="gm${isPlayed(b, x.key) ? ' on' : ''}" onclick="togglePlayed('${b.id}','${x.key}')">${g.some(y => y.date !== x.date) ? esc(dayTitle(x.date)) + ' ' : ''}${nightT(x.time)} ${isPlayed(b, x.key) ? '🏁 odohratá' : '· ťukni = odohratá'}</button>`).join('')}</div>` : ''}
+        ${st !== 'cancelled' ? `<div class="games">${g.map(x => `<button class="gm${isPlayed(b, x.key) ? ' on' : ''}" onclick="togglePlayed(${jsArg(b.id)},${jsArg(x.key)})">${g.some(y => y.date !== x.date) ? esc(dayTitle(x.date)) + ' ' : ''}${nightT(x.time)} ${isPlayed(b, x.key) ? '🏁 odohratá' : '· ťukni = odohratá'}</button>`).join('')}</div>` : ''}
         ${(qs => qs.length ? `🪑 ${qs.length < 2 ? `Stôl <b>${esc(tableName(qs[0].tableId))}</b>` : qIsJoin(qs) ? `Spojené stoly <b>${esc(qs.map(x => tableName(x.tableId)).filter(Boolean).join(' + '))}</b>`
           : `Celá skupina <b>${esc(qGrpOf(qs))}</b> (${esc(qs.map(x => tableName(x.tableId)).filter(Boolean).join(', '))})`}${qs[0].reserveAt ? ' od <b>' + new Date(qs[0].reserveAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) + '</b>' : ''} <span style="color:var(--muted)">(${qs.length > 1 ? 'rezervované' : 'rezervovaný'} v Objednávkach)</span><br>`
           : b.tableQ ? '<span style="color:var(--muted)">🪑 stôl už bol v Objednávkach odbavený</span><br>' : '')(tableQsOf(b))}
@@ -3016,13 +3069,13 @@
         <br><span style="color:var(--muted);font-size:13px">${whoHtml(bkBy(b), created ? b.createdAt : null)}</span>
       </div>
       <div class="acts">
-        ${st === 'pre' ? `<button class="btn sm" onclick="preYes('b','${b.id}')">✓ Súhlasia</button>` : ''}
-        ${st === 'new' ? `<button class="btn sm" onclick="setStatus('${b.id}','confirmed')">✓ Potvrdiť</button>` : ''}
-        ${st === 'new' || st === 'confirmed' || st === 'pre' ? `<button class="btn sm ghost" onclick="setStatus('${b.id}','arrived')">🚶 Prišli</button>` : ''}
-        ${st === 'arrived' ? `<button class="btn sm ghost" onclick="setStatus('${b.id}','confirmed')">↺ Ešte neprišli</button>` : ''}
-        <button class="btn sm ghost" onclick="openForm('${b.id}')">${st === 'cancelled' ? '↺ Obnoviť (✎ Upraviť)' : '✎ Upraviť'}</button>
-        ${st !== 'cancelled' ? `<button class="btn sm red" onclick="cancelBooking('${b.id}')">${st === 'pre' ? '✕ Nesúhlasia' : '✕ Zrušiť'}</button>` : ''}
-        ${isMgr ? `<button class="btn sm red" onclick="deleteBooking('${b.id}')">🗑 Zmazať</button>` : ''}
+        ${st === 'pre' ? `<button class="btn sm" onclick="preYes('b',${jsArg(b.id)})">✓ Súhlasia</button>` : ''}
+        ${st === 'new' ? `<button class="btn sm" onclick="setStatus(${jsArg(b.id)},'confirmed')">✓ Potvrdiť</button>` : ''}
+        ${st === 'new' || st === 'confirmed' || st === 'pre' ? `<button class="btn sm ghost" onclick="setStatus(${jsArg(b.id)},'arrived')">🚶 Prišli</button>` : ''}
+        ${st === 'arrived' ? `<button class="btn sm ghost" onclick="setStatus(${jsArg(b.id)},'confirmed')">↺ Ešte neprišli</button>` : ''}
+        <button class="btn sm ghost" onclick="openForm(${jsArg(b.id)})">${st === 'cancelled' ? '↺ Obnoviť (✎ Upraviť)' : '✎ Upraviť'}</button>
+        ${st !== 'cancelled' ? `<button class="btn sm red" onclick="cancelBooking(${jsArg(b.id)})">${st === 'pre' ? '✕ Nesúhlasia' : '✕ Zrušiť'}</button>` : ''}
+        ${isMgr ? `<button class="btn sm red" onclick="deleteBooking(${jsArg(b.id)})">🗑 Zmazať</button>` : ''}
       </div></div></div>`;
   }
 
@@ -3045,7 +3098,7 @@
     o.tableId = !multi && q ? q.tableId || '' : '';
     o.grpName = multi && !join ? (g0 == null ? '' : g0) : null; o.wholeIds = multi && !join ? qs.map(x => x.tableId).filter(Boolean) : null;
     o.tableAt = qd ? pad(qd.getHours()) + ':' + pad(qd.getMinutes()) : '';
-    o.tblQ0 = {}; qs.forEach(x => { o.tblQ0[x.id] = x.tableId || ''; });
+    o.tblQ0 = Object.create(null); qs.forEach(x => { o.tblQ0[x.id] = x.tableId || ''; });
     o.seatAuto = fSeatAuto(o);
   }
   // „Kde budú sedieť“ doplnené zo stolov (P1 / P1 + P2 / celá skupina P); pri úprave sa takto doplnené prepíše podľa nových stolov,
@@ -3101,21 +3154,21 @@
     const d = f.day, P = fPkg(), mc = !!P, PK = pkgs(), arrM = hhmm(f.arrive) ? toMin(bizTime(f.arrive)) : null;
     const slotBtn = t => {
       const picked = f.items.some(it => it.date === d && it.time === t), busy = !picked && busyBy(d, t, f.id), rest = !picked && !busy && restNear(d, t), early = !picked && !busy && arrM !== null && toMin(t) < arrM;
-      return `<button class="slot ${picked ? 'picked' : busy ? 'busy' : rest ? 'rest' : ''}${early ? ' early' : ''}${toMin(t) >= 1440 ? ' late' : ''}" onclick="toggleSlot('${d}','${t}')"${busy ? ` title="${isPre(bookings[busy]) ? 'predbežne: ' + esc(bookings[busy].name) : 'obsadené'}"` : ''}>${showT(t)}</button>`;
+      return `<button class="slot ${picked ? 'picked' : busy ? 'busy' : rest ? 'rest' : ''}${early ? ' early' : ''}${toMin(t) >= 1440 ? ' late' : ''}" onclick="toggleSlot(${jsArg(d)},${jsArg(t)})"${busy ? ` title="${isPre(bookings[busy]) ? 'predbežne: ' + esc(bookings[busy].name) : 'obsadené'}"` : ''}>${showT(t)}</button>`;
     };
     const grid = gridTimes(d), times = grid.concat(f.items.filter(it => it.date === d && !grid.includes(it.time)).map(it => it.time)).sort();
     const quick = [0, 1, 2, 3, 4, 5, 6].map(n => { const k = addDays(todayKey(), n), x = new Date(k + 'T12:00:00');
-      return `<button class="chip${k === d ? ' on' : ''}" onclick="setFormDay('${k}')">${n === 0 ? 'Dnes' : n === 1 ? 'Zajtra' : DAY_NAMES[x.getDay()].slice(0, 2) + ' ' + x.getDate() + '.'}</button>`; }).join('');
+      return `<button class="chip${k === d ? ' on' : ''}" onclick="setFormDay(${jsArg(k)})">${n === 0 ? 'Dnes' : n === 1 ? 'Zajtra' : DAY_NAMES[x.getDay()].slice(0, 2) + ' ' + x.getDate() + '.'}</button>`; }).join('');
     let mcHtml = '';
     if (mc) {
       const clash = mcClash(d, fB0(), f.id, P), a = mcAttr(fB0(), P);
       const busyG = f.items.filter(it => busyBy(it.date, it.time, f.id));
       mcHtml = `${arriveFormHtml(d, true)}<label class="f">Začiatok – ${esc(P.name)} (${P.games} ${plural(P.games, 'hra', 'hry', 'hier')}${P.attrMin ? ` + ${esc(P.attrText || 'atrakcie')} ${P.attrMin} min` : ''})</label>
-        <select id="fMStart" onchange="blurNow();setMc('mStart',this.value)">${(grid.includes(f.mStart) ? grid : grid.concat(f.mStart).sort()).map(t => `<option value="${t}" ${t === f.mStart ? 'selected' : ''}>${showT(t)}</option>`).join('')}</select>
+        <select id="fMStart" onchange="blurNow();setMc('mStart',this.value)">${(grid.includes(f.mStart) ? grid : grid.concat(f.mStart).sort()).map(t => `<option value="${esc(t)}" ${t === f.mStart ? 'selected' : ''}>${esc(showT(t))}</option>`).join('')}</select>
         <div class="seg mc"><button class="${f.mOrder === 'games' ? 'on' : ''}" onclick="setMc('mOrder','games')">🔫 Najprv laser game</button><button class="${f.mOrder === 'attr' ? 'on' : ''}" onclick="setMc('mOrder','attr')">🎮 Najprv atrakcie</button></div>
         <div class="mcinfo">🚪 Príchod: <b>${esc(showT(hhmm(f.arrive) ? f.arrive : f.mStart))}</b><br>🔫 Laser game: <b>${f.items.map(it => showT(it.time)).join(' · ') || '—'}</b><br>
           ${P.attrMin ? `🎮 ${esc(P.attrText || 'Atrakcie')}${a.set ? '' : ' cca'} <b>${showM(a.from)}–${showM(a.to)}</b>${a.set ? ' <span class="mut">(nastavené ručne)</span>' : a.pizza ? ' (po hrách, niekedy ešte pizza)' : ''}
-          <div class="arow">od <input id="fAFrom" ${TPIN} value="${showM(a.from)}" onchange="setMcA('aFrom',this.value)"> do <input id="fATo" ${TPIN} value="${showM(a.to)}" onchange="setMcA('aTo',this.value)">
+          <div class="arow">od <input id="fAFrom" ${TPIN} value="${esc(showM(a.from))}" onchange="setMcA('aFrom',this.value)"> do <input id="fATo" ${TPIN} value="${esc(showM(a.to))}" onchange="setMcA('aTo',this.value)">
             ${a.set ? `<button class="btn ghost sm" onclick="setMcA('auto')">↺ podľa hier</button>` : '<span class="mut">zmeň, ak budú mať atrakcie inokedy</span>'}</div>
           ${f.items.some(it => toMin(it.time) < a.to && toMin(it.time) + B.game > a.from) ? `<div class="err" style="margin-top:6px">⚠ ${esc(P.attrText || 'Atrakcie')} sa prekrývajú s ich hrou laser game.</div>` : ''}` : ''}
           ${clash ? `<div class="err" style="margin-top:6px">⚠ ${esc(mcClashMsg(clash, P))}</div>` : ''}
@@ -3126,10 +3179,10 @@
       <h3>${f.id ? '✎ Upraviť rezerváciu' : '➕ Rezervovať'}</h3>
       <label class="f">Deň</label>
       <div class="chips">${quick}</div>
-      <input id="fDate" type="date" value="${d}" onchange="blurNow();setFormDay(this.value)">
+      <input id="fDate" type="date" value="${esc(d)}" onchange="blurNow();setFormDay(this.value)">
       <div style="font-weight:800;margin:2px 0 10px;text-transform:uppercase">${esc(dayTitle(d))}${hoursFor(d) ? '' : ' <span style="color:var(--red);font-size:12px;text-transform:none">· podľa nastavení zatvorené</span>'}</div>
       <label class="f">Čo si rezervujú</label>
-      <div class="seg" style="flex-wrap:wrap"><button class="${!mc ? 'on' : ''}" onclick="setPkg('laser')">🔫 Len laser game</button>${Object.keys(PK).map(id => `<button class="${f.pkg === id ? 'on' : ''}" onclick="setPkg('${id}')" style="${f.pkg === id ? 'background:var(--purple)' : ''}">${esc(PK[id].icon)} ${esc(PK[id].name)}</button>`).join('')}
+      <div class="seg" style="flex-wrap:wrap"><button class="${!mc ? 'on' : ''}" onclick="setPkg('laser')">🔫 Len laser game</button>${Object.keys(PK).map(id => `<button class="${f.pkg === id ? 'on' : ''}" onclick="setPkg(${jsArg(id)})" style="${f.pkg === id ? 'background:var(--purple)' : ''}">${esc(PK[id].icon)} ${esc(PK[id].name)}</button>`).join('')}
         ${mc && !PK[f.pkg] ? `<button class="on" style="background:var(--purple)">${esc(P.icon)} ${esc(P.name)}</button>` : ''}</div>
       ${mcHtml}
       <label class="f">Meno (kto)</label><input id="fName" maxlength="80" value="${esc(f.name)}" oninput="f.name=this.value" placeholder="Meno a priezvisko">
@@ -3151,7 +3204,7 @@
       <div class="slots">${times.map(slotBtn).join('')}</div>
       <div class="row2" style="align-items:start"><input id="fTime" class="tpin" type="text" readonly inputmode="none" autocomplete="off" placeholder="🕐 iný čas" onchange="addCustomTime()"><button class="btn ghost" onclick="tpOpen($('fTime'))">+ Vlastný čas</button></div>
       <p class="empty" style="font-size:12px;margin:0 0 8px">Červené = má iná partia. Prerušované = menej ako ${B.rest} min od inej hry tejto partie. Modré = po polnoci (stále tento deň). Vlastný čas 00:00–05:59 = po polnoci.</p>
-      <div class="info" style="margin-bottom:10px"><b>Vybrané:</b> ${f.items.length ? f.items.map(it => `<button class="chip" onclick="toggleSlot('${it.date}','${it.time}')">${it.date !== d ? esc(dayTitle(it.date)) + ' ' : ''}${showT(it.time)} ✕</button>`).join(' ') : '<span style="color:var(--muted)">zatiaľ nič</span>'}</div>
+      <div class="info" style="margin-bottom:10px"><b>Vybrané:</b> ${f.items.length ? f.items.map(it => `<button class="chip" onclick="toggleSlot(${jsArg(it.date)},${jsArg(it.time)})">${it.date !== d ? esc(dayTitle(it.date)) + ' ' : ''}${showT(it.time)} ✕</button>`).join(' ') : '<span style="color:var(--muted)">zatiaľ nič</span>'}</div>
       ${f.id && bookings[f.id] && bookings[f.id].status === 'arrived' ? '' : preSegHtml('f', f.pre, true)}
       <div class="err">${esc(f.err)}</div>
       <div class="acts"><button class="btn" onclick="saveForm()">${f.id ? 'Uložiť zmeny' : f.pre ? '⏳ Predbežne rezervovať' : 'Rezervovať'}</button><button class="btn ghost" onclick="closeOv()">Zrušiť</button></div>
@@ -3168,7 +3221,7 @@
     // (2026-11-05) bez účtu sa prístupy nenačítajú nikdy: zariadenie bez platného hesla nesmie ostať na „Načítavam…“, ide na výzvu nižšie
     if (!authReady || (authUser && hubAccess === null)) { app.innerHTML = html + '<p class="empty">Načítavam…</p>'; return; }
     if (!canUse()) {
-      app.innerHTML = html + `<div class="card"><p style="margin:0 0 10px">${!authUser ? '🔐 Toto zariadenie nie je prihlásené – prihlás ho na úvodnej stránke (heslo zariadenia povie vedúci).' : !myName() ? 'Najprv sa prihlás na úvodnej stránke.' : 'Rezervácie zatiaľ vidí len vedúci.'}</p><a class="btn" href="./" style="text-decoration:none;display:inline-block">‹ Na úvod</a></div>`;
+      app.innerHTML = html + `<div class="card"><p style="margin:0 0 10px">${!authUser ? (devErr ? `🔐 ${esc(devErr)} <a href="index.html" style="color:inherit;font-weight:800;text-decoration:underline">Otvoriť Úvod ›</a>` : '🔐 Toto zariadenie nie je prihlásené – prihlás ho na úvodnej stránke (heslo zariadenia povie vedúci).') : !myName() ? 'Najprv sa prihlás na úvodnej stránke.' : 'Rezervácie zatiaľ vidí len vedúci.'}</p><a class="btn" href="./" style="text-decoration:none;display:inline-block">‹ Na úvod</a></div>`;
       return;
     }
     if (!isMgr && view === 'set') view = 'cal';
@@ -3184,14 +3237,14 @@
     else if (!loaded && !loadErr) { app.innerHTML = html + '<p class="empty">Načítavam rezervácie…</p>'; return; }
     else html += view === 'cal' ? preBoxHtml() + calHtml() : view === 'sheet' ? preBoxHtml() + sheetHtml() : view === 'play' ? playHtml() : preBoxHtml() + listHtml();
     html += `<p class="empty" style="font-size:12px;margin-top:14px">${env === 'test' ? '🧪 Testovacia časť – sem idú rezervácie z webu, kým je plugin v režime „Test“.' : '🟢 Ostré rezervácie zákazníkov z webu.'} Čo tu pridáš, upravíš alebo zrušíš, sa hneď ukáže na webe (obsadené / voľné časy).</p>
-      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-06</footer>`;
+      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-08b</footer>`;
     if (f) html += formHtml();
     else if (af) html += attrFormHtml();
     else if (tf) html += tblFormHtml();
     else if (cf) html += closedFormHtml();
     else if (more && bookings[more.id]) html += moreHtml();
-    else if (sel && bookings[sel]) html += detailHtml({ id: sel, ...bookings[sel] });
-    else if (qv && queueMap[qv]) html += qViewHtml({ id: qv, ...queueMap[qv] });
+    else if (sel && bookings[sel]) html += detailHtml({ ...bookings[sel], id: sel });
+    else if (qv && queueMap[qv]) html += qViewHtml({ ...queueMap[qv], id: qv });
     else if (zv) { const z = zrAll().find(x => x.id === zv); if (z) html += zrViewHtml(z); }
     app.innerHTML = applyIcons(html);   // 🎨 nastavené ikonky namiesto pôvodných
     const ov = document.querySelector('.ov'); if (ov && ovScroll) ov.scrollTop = ovScroll;
@@ -3206,7 +3259,7 @@
   let offFns = [];
   function watch() {
     offFns.forEach(fn => fn()); offFns = [];
-    bookings = {}; slots = {}; loaded = false; loadErr = ''; syncBad.clear();
+    bookings = Object.create(null); slots = {}; loaded = false; loadErr = ''; syncBad.clear();
     cfgRaw = null; cfgLoaded = false; cfgF = null; cfgDirty = false; cfgErr = ''; applyCfg(null);
     if (!canUse()) return;
     const db = firebase.database();
@@ -3219,11 +3272,12 @@
       e => { console.error('[rezervácie config]', e); cfgLoaded = true; renderSoon(); });
     offFns.push(() => bRef.off('value', bCb), () => sRef.off('value', sCb), () => cRef.off('value', cCb));
     // 🎮 ostatné atrakcie (bez nových pravidiel sa len nenačítajú – laser game ide ďalej)
-    attrs = {}; attrOk = false; af = null; tf = null;
+    attrs = Object.create(null); attrOk = false; af = null; tf = null;
     const aRef = db.ref(`${base()}/attr`);
-    const aCb = aRef.on('value', s => { attrs = s.val() || {}; attrOk = true; scheduleOrphans(); renderSoon(); }, e => console.warn('[atrakcie] treba nové pravidlá (laser/attr)', e));
+    // (2026-12-08b) kľúče atrakcií zapisuje zariadenie (aj „constructor“, „__proto__“, „a|b“…) → slovník bez prototypu
+    const aCb = aRef.on('value', s => { attrs = dictOf(s.val(), normRec); attrOk = true; scheduleOrphans(); renderSoon(); }, e => console.warn('[atrakcie] treba nové pravidlá (laser/attr)', e));
     // 🕘 história zrušených (2026-11-27); bez nových pravidiel zrOk = false – rušenie ide ako doteraz, len bez záznamu
-    zrB = {}; zrQ = {}; zrOk = null; zv = '';
+    zrB = Object.create(null); zrQ = Object.create(null); zrOk = null; zv = '';
     const zRef = db.ref(`${base()}/zrusene`);
     const zCb = zRef.on('value', s => { zrB = goodKeys(s.val()); zrOk = true; scheduleOrphans(); renderSoon(); },
       e => { zrOk = false; console.warn('[zrušené] treba nové pravidlá (laser/zrusene)', e); scheduleOrphans(); renderSoon(); });
@@ -3234,7 +3288,7 @@
     }
     // typy atrakcií z Objednávok (Biliard, PS5, Šípky…) – na výber v rezervácii atrakcie
     const tRef = db.ref('attractions');
-    const tCb = tRef.on('value', s => { attrTypesRaw = s.val() || {}; renderSoon(); }, () => {});
+    const tCb = tRef.on('value', s => { attrTypesRaw = dictOf(s.val(), normRec); renderSoon(); }, () => {});
     offFns.push(() => aRef.off('value', aCb), () => tRef.off('value', tCb));
     // 🎁 začiatky balíčkov pre web (bez nových pravidiel sa nenačítajú → pkOk = false, appka ide ďalej)
     pkIdx = {}; pkOk = null;
@@ -3242,7 +3296,7 @@
     const pCb = pRef.on('value', s => { pkIdx = s.val() || {}; pkOk = true; schedulePkSync(); renderSoon(); }, e => { pkOk = false; console.warn('[balíčky na webe] treba nové pravidlá (laser/pk)', e); renderSoon(); });
     offFns.push(() => pRef.off('value', pCb));
     // 📞 kontakty zákazníkov – len vedúci (zdieľané zariadenie ich čítať nesmie)
-    contacts = {}; contactsLoaded = false;
+    contacts = Object.create(null); contactsLoaded = false;
     if (canSeeContact()) {
       const kRef = db.ref(`${base()}/contacts`);
       const kCb = kRef.on('value', s => { contacts = goodKeys(s.val()); contactsLoaded = true; fillLateContacts(); migrateContacts(); scheduleSelfSync(); scheduleOrphans(); renderSoon(); },
@@ -3250,7 +3304,7 @@
       offFns.push(() => kRef.off('value', kCb));
     }
     // 🪑 kontakty stolov – vždy laser/live (v 🟢 Ostrom je to ten istý uzol, Firebase ho stiahne len raz)
-    qContacts = {}; qcLoaded = false;
+    qContacts = Object.create(null); qcLoaded = false;
     if (canSeeContact()) {
       const qcRef = db.ref(`${QC}/contacts`);
       const qcCb = qcRef.on('value', s => { qContacts = goodKeys(s.val()); qcLoaded = true; fillLateContacts(); renderSoon(); },
@@ -3267,16 +3321,17 @@
     // 🪑 rezervácie stolov z Objednávok (queue) – aby bolo vidno stôl pri rezervácii laser game
     queueLoaded = false;
     const qRef = db.ref('queue');
-    const qCb = qRef.on('value', s => { queueMap = s.val() || {}; queueLoaded = true; fillLateTable(); scheduleOrphans(); renderSoon(); }, () => { queueLoaded = false; });
+    const qCb = qRef.on('value', s => { queueMap = dictOf(s.val(), normRec); queueLoaded = true; fillLateTable(); scheduleOrphans(); renderSoon(); }, () => { queueLoaded = false; });
     offFns.push(() => qRef.off('value', qCb));
     // 🎮 bežiace hry z Objednávok – rámik „Teraz v Objednávkach“ (2026-11-01c); keď sa nedajú čítať, rámik sa len neukáže
-    sessions = {}; sessOk = false;
+    sessions = Object.create(null); sessOk = false;
     const gRef = db.ref('sessions');
-    const gCb = gRef.on('value', s => { sessions = s.val() || {}; sessOk = true; renderSoon(); }, () => { sessOk = false; renderSoon(); });
+    const gCb = gRef.on('value', s => { sessions = dictOf(s.val(), normRec); sessOk = true; renderSoon(); }, () => { sessOk = false; renderSoon(); });
     offFns.push(() => gRef.off('value', gCb));
     // stoly z Objednávok – výber stola a návrhy do „Kde budú sedieť“
+    // (2026-12-08b) stôl so zlým tvarom (meno ako objekt…) predtým zhodil načítanie → trvalo „Stoly sa načítavajú…“; teraz ostane ako „?“
     db.ref('tables').once('value').then(s => {
-      tables = Object.entries(s.val() || {}).filter(([, t]) => t && t.name && !t.temp).map(([id, t]) => ({ id, name: String(t.name), group: String(t.group || ''), color: String(t.color || '') }))
+      tables = Object.entries(dictOf(s.val())).filter(([, t]) => t.name && !t.temp).map(([id, t]) => ({ id, name: txt(t.name) || '?', group: txt(t.group), color: txt(t.color) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'sk', { numeric: true }));
       tableNames = tables.map(t => t.name);
       renderSoon();
@@ -3321,14 +3376,14 @@
   function scheduleSelfSync(ms) { clearTimeout(selfTimer); selfTimer = setTimeout(syncSelf, ms || 1500); }
   const canonJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, y) => { o[y] = x[y]; return o; }, {}) : x);
   const selfOf = (b, c) => ({ b: b.id, nm: String(b.name || '').slice(0, 80), em: String(c.email || '').slice(0, 100), d: { ...(b.games || {}) }, n: Math.max(0, Math.min(30, +b.players || 0)),
-    st: STATUS[b.status] ? b.status : 'new', ...(b.pkg && b.pkg !== 'laser' && /^[a-z0-9-]{1,30}$/.test(b.pkg) ? { pkg: b.pkg } : {}),
+    st: hasOwn(STATUS, b.status) ? b.status : 'new', ...(b.pkg && b.pkg !== 'laser' && /^[a-z0-9-]{1,30}$/.test(b.pkg) ? { pkg: b.pkg } : {}),
     ...(/^([01]\d|2[0-5]):[0-5]\d$/.test(b.mStart || '') ? { mStart: b.mStart } : {}), ...(b.mOrder === 'attr' || b.mOrder === 'games' ? { mOrder: b.mOrder } : {}),
     ...(b.offerPick ? { of: String(b.offerPick).slice(0, 20) } : {}), ...(typeof b.ch === 'number' ? { ch: b.ch } : {}), ...(b.chOld ? { o: String(b.chOld).slice(0, 300) } : {}) });
   async function syncSelf() {
     if (!canSeeContact() || !loaded || !contactsLoaded || selfOk !== true || selfBusy) return;
     const u = {}, want = {}, now = Date.now();
     Object.entries(bookings || {}).forEach(([id, b]) => { const t = (contacts[id] || {}).tok;
-      if (b && t && b.name && b.games && Object.keys(b.games).length) want[t] = selfOf({ id, ...b }, contacts[id]); });
+      if (b && t && b.name && b.games && Object.keys(b.games).length) want[t] = selfOf({ ...b, id }, contacts[id]); });
     Object.entries(want).forEach(([t, v]) => { delete selfGone[t]; if (canonJson(selfIdx[t]) !== canonJson(v)) u[`${base()}/self/${t}`] = v; });
     let later = false;
     Object.entries(selfIdx || {}).forEach(([t, v]) => {
@@ -3443,7 +3498,14 @@
       if (ls.get('cp_viewAs') && (!u || (u.email || '').toLowerCase() !== MANAGER_EMAIL)) ['cp_viewAs', 'cp_myname', 'waiter'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });   // režim 👁 bez vedúceho nesmie nechať cudzie meno
       authUser = u;
       if (u) watchBase(); else { baseSubs.forEach(f => f()); baseSubs = []; }
-      if (!u && ls.get('cp_devpw')) { try { await firebase.auth().signInWithEmailAndPassword(DEVICE_EMAIL, ls.get('cp_devpw')); return; } catch (e) {} }
+      if (u) devErr = '';
+      if (!u && ls.get('cp_devpw')) {
+        try { await firebase.auth().signInWithEmailAndPassword(DEVICE_EMAIL, ls.get('cp_devpw')); return; }
+        catch (e) {   // zlé heslo → zabudnúť; inak (sieť) heslo ostáva a skúsi sa znova pri ďalšom otvorení
+          if (BAD_PW.test((e && e.code) || '')) { try { localStorage.removeItem('cp_devpw'); } catch (x) {} devErr = 'Uložené heslo zariadenia už neplatí – otvor Úvod a zadaj nové.'; }
+          else devErr = 'Zariadenie sa nepodarilo prihlásiť – skontroluj internet.';
+        }
+      }
       const mgr = !!u && (u.email || '').toLowerCase() === MANAGER_EMAIL && !ls.get('cp_viewAs');
       authReady = true;
       if (mgr !== isMgr) { isMgr = mgr; watching = canUse(); watch(); }   // watch() zruší staré odbery a pripojí nové

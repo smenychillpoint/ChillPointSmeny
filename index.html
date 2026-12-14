@@ -158,9 +158,61 @@
   })();
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // (2026-12-08) reťazec z dát ako argument v onclick="fn(${jsArg(x)})" – bez úvodzoviek okolo; JSON + esc → nedá sa z neho „vyskočiť“
+  const jsArg = v => esc(JSON.stringify(v == null ? '' : String(v)));
   const enc = n => encodeURIComponent(n).replace(/\./g, '%2E');
   const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const hhmm = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  // (2026-12-08b) zdieľaný účet zariadenia vie do meta/*, queue a schedule/days zapísať hocičo (napr. {"toString":1} namiesto textu,
+  // reťazec namiesto zoznamu, kľúč „constructor“ / „__proto__“) → údaje sa opravia hneď pri načítaní (norm* v startData)
+  const str = v => typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
+  const isNum = v => typeof v === 'number' && Number.isFinite(v);
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const hasOwn = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+  const strArr = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : isObj(v) ? Object.values(v).filter(x => typeof x === 'string') : (typeof v === 'string' && v ? [v] : []);
+  const validDayKey = k => /^\d{4}-\d{2}-\d{2}$/.test(k) && iso(new Date(k + 'T12:00')) === k;
+  // čas, ktorý nie je číslo (neznámy čas = Infinity z fixRec), sa ukáže ako „?“ – nie NaN ani výnimka
+  const hhmm = t => { const d = new Date(isNum(t) ? t : NaN); return isNaN(d) ? '?' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const dm = t => { const d = new Date(isNum(t) ? t : NaN); return isNaN(d) ? '?' : `${d.getDate()}. ${d.getMonth() + 1}.`; };
+  const own = (o, k) => hasOwn(o, k) ? o[k] : undefined;   // slovník bez „constructor“, „toString“… z Object.prototype
+  const BAD_TXT = '⚠ neplatný záznam';
+  // jeden záznam: txt = text na zobrazenie (zlý typ → BAD_TXT: záznam ostane vidieť a vedúci ho zmaže), s = reťazec (inak ''),
+  // tm = čas v ms (zlý typ → Infinity = neznámy čas: záznam ostane vidieť s „?“); chýbajúce pole ostane chýbať, správny záznam sa nemení
+  function fixRec(o, txt, s, tm) {
+    if (!isObj(o)) return o;
+    let c = null; const set = (k, v) => { if (!c) c = { ...o }; c[k] = v; };
+    txt.forEach(k => { const v = o[k]; if (v !== undefined && typeof v !== 'string') set(k, str(v) || BAD_TXT); });
+    s.forEach(k => { const v = o[k]; if (v !== undefined && typeof v !== 'string') set(k, str(v)); });
+    tm.forEach(k => { const v = o[k]; if (v !== undefined && !isNum(v)) set(k, Infinity); });
+    return c || o;
+  }
+  const fixAll = (v, f) => { const o = Object.create(null); if (v && typeof v === 'object') Object.keys(v).forEach(k => { o[k] = f(v[k]); }); return o; };
+  // odovzdávka a úloha z meta/* (bez pravidiel) sa ukáže VŽDY: „záznam“, ktorý nie je objekt alebo nemá text / čas, dostane ⚠ a „?“
+  // a ostane vidieť, kým ho vedúci nezmaže (inak by ho nevidel ani nezmazal); bežný záznam z appky ostane rovnaký.
+  // Len vlastné polia ({ ...h0 }): pole „__proto__“ v zázname by inak podstrčilo text, ktorý pri vykreslení zmizne, a záznam by sa skryl.
+  function normHand(h0) {
+    const h = isObj(h0) ? fixRec({ ...h0 }, ['text'], ['author'], ['t']) : {}, rOk = h.r === undefined || (!!h.r && typeof h.r === 'object');
+    return h.text && h.t !== undefined && rOk ? h : { ...h, text: h.text || BAD_TXT, t: h.t === undefined ? Infinity : h.t, r: rOk ? h.r : undefined };
+  }
+  function normWork(w0) {
+    const w = isObj(w0) ? fixRec({ ...w0 }, ['text'], ['author', 'doneBy'], ['createdAt', 'doneAt']) : {}, noDoneAt = !!w.done && w.doneAt === undefined;
+    return w.text && !noDoneAt ? w : { ...w, text: w.text || BAD_TXT, ...(noDoneAt ? { doneAt: Infinity } : {}) };
+  }
+  const normQueue = r => fixRec(r, [], [], ['reserveAt']);
+  const normDl = e => fixRec(e, ['x'], ['n'], ['t']);
+  // deň z rozvrhu: employees = pole mien, dl = záznamy s opraveným časom, cf = objekt
+  // s = snímka dňa: dl sa číta po deťoch (dict) → aj záznam s kľúčom „__proto__“ ostane v ✔ Čo sa spravilo
+  function normDay(d0, s) {
+    if (!isObj(d0)) return {};
+    const d = { ...d0 };
+    if (d.employees !== undefined && !(Array.isArray(d.employees) && d.employees.every(x => typeof x === 'string'))) d.employees = strArr(d.employees);
+    if (d.dl !== undefined) d.dl = s ? dict(s.child('dl'), normDl) : fixAll(d.dl, normDl);
+    if (d.cf !== undefined && !isObj(d.cf)) d.cf = {};
+    return d;
+  }
+  // dni dozadu/dopredu: len skutočné dátumy (iné kľúče zo zariadenia ukáže a zmaže Smeny → 🧹 Kontrola údajov)
+  const normDays = s => { const o = Object.create(null); s.forEach(c => { if (validDayKey(c.key)) o[c.key] = normDay(c.val(), c); }); return o; };
+  // uzol so záznamami → objekt bez prototypu: aj kľúč „__proto__“ / „constructor“ je obyčajný záznam (vidieť ho, dá sa zmazať)
+  const dict = (s, f) => { const o = Object.create(null); s.forEach(c => { o[c.key] = f ? f(c.val()) : c.val(); }); return o; };
   // pracovný deň od 6:00 do 6:00 - o 1:00 v noci je to ešte "dnešný" večer (rovnako ako Uzávierka)
   const bizDate = () => new Date(Date.now() - 6 * 3600e3);
   const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
@@ -219,7 +271,7 @@
     if (featCfg.confirm !== false) {
       let n = 0;
       for (let i = 0; i < 7; i++) { const dt = new Date(); dt.setDate(dt.getDate() + i); const d = upcoming[iso(dt)] || {};
-        if (d.closed && !d.off) n += empsOf(d).filter(nm => !(d.cf || {})[enc(nm)]).length; }
+        if (d.closed && !d.off) n += empsOf(d).filter(nm => !own(d.cf, enc(nm))).length; }
       if (n) out.push(['✋', `Nepotvrdená účasť (7 dní): <b>${n}</b>`, 'smeny.html']);
     }
     // nevysporiadané "vzal/a som si" (60 dní)
@@ -255,7 +307,7 @@
   window.addEventListener('popstate', () => { ui.page = location.hash === '#nastavenia' ? 'set' : ''; render(); });
   function setPageHtml() {
     const row = (key, ic, title, sub, body) => `<div class="card" style="padding:0;margin-bottom:8px">
-        <button class="tile" style="border-left-color:var(--muted);padding:12px 14px;margin:0" onclick="ui.setOpen=ui.setOpen==='${key}'?'':'${key}';render()"><span class="ic" style="font-size:22px">${ic}</span><span class="tx"><b style="font-size:15px">${title}</b><span>${sub}</span></span><span class="arr">${ui.setOpen === key ? '▴' : '▾'}</span></button>
+        <button class="tile" style="border-left-color:var(--muted);padding:12px 14px;margin:0" onclick="ui.setOpen=ui.setOpen===${jsArg(key)}?'':${jsArg(key)};render()"><span class="ic" style="font-size:22px">${ic}</span><span class="tx"><b style="font-size:15px">${title}</b><span>${sub}</span></span><span class="arr">${ui.setOpen === key ? '▴' : '▾'}</span></button>
         ${ui.setOpen === key ? `<div style="padding:0 14px 14px">${body}</div>` : ''}</div>`;
     const grp = (ic, title, href, items) => `<h2>${ic} ${title}</h2><div class="card" style="padding:0;overflow:hidden">
         ${items.map(([k, ic2, t, sub], i) => `<a href="${href}${k}" style="display:flex;gap:12px;align-items:center;padding:12px 14px;${i ? 'border-top:1px solid #26292d;' : ''}color:inherit;text-decoration:none">
@@ -268,10 +320,84 @@
       ${row('access', '🔐', 'Prístupy zamestnancov', 'Kto čo vidí na úvode a kam sa dostane',
         `<p class="empty" style="margin:0 0 10px">Odškrtni, kam zamestnanec nemá mať prístup. Platí pre úvodnú stránku aj pre prihlásenie do Smien a Objednávok. Vedúci vidí vždy všetko.</p>
         <table class="acc"><tr><th>Zamestnanec</th>${AREAS.map(a => `<th>${a[1]}</th>`).join('')}</tr>
-        ${emps.map(e => { const a = (access.e || {})[enc(e.name)] || {}; return `<tr><td>${esc(e.name)}</td>${AREAS.map(([k]) => `<td><input type="checkbox" ${(k === 'rezervacie' ? !rezAllowed(e.name) : a[k] === false) ? '' : 'checked'} onchange="setAccess('${esc(e.name).replace(/'/g, "\\'")}','${k}',this.checked)"></td>`).join('')}</tr>`; }).join('')}</table>`)}
+        ${emps.map(e => { const a = (access.e || {})[enc(e.name)] || {}; return `<tr><td>${esc(e.name)}</td>${AREAS.map(([k]) => `<td><input type="checkbox" ${(k === 'rezervacie' ? !rezAllowed(e.name) : a[k] === false) ? '' : 'checked'} onchange="setAccess(${jsArg(e.name)},${jsArg(k)},this.checked)"></td>`).join('')}</tr>`; }).join('')}</table>`)}
+      ${row('pw', '🔑', 'Heslá', 'Moje heslo vedúceho a heslo zariadení', pwHtml())}
       ${grp('🍹', 'Objednávky', 'objednavky.html#nastavenia/', SET_OBJ)}
       ${grp('📅', 'Smeny', 'smeny.html#nastavenia/', SET_SMENY)}
       ${grp('🎯', 'Rezervácie laser game', 'rezervacie.html#nastavenia', [['', '🎯', 'Nastavenia rezervácií', 'balíčky (Monster Chill…), kto vidí rezervácie, otváracie hodiny a ponuka na webe']])}`;
+  }
+  // ---- 🔑 Heslá (2026-12-08, len vedúci; Nastavenia sa zobrazia len pri isMgr – nie zariadeniu ani v režime 👁) ----
+  // Heslá sa nikam neukladajú ani nevypisujú; jediná výnimka: cp_devpw na TOMTO mobile sa prepíše novým heslom zariadení (ak tu bolo uložené).
+  const pwMsgHtml = m => `<div class="err"${m && m.ok ? ' style="color:var(--green)"' : ''}>${esc(m && m.t)}</div>`;
+  function pwHtml() {
+    const dis = ui.pwBusy ? ' disabled' : '';
+    return `<h3 style="margin:4px 0 8px;font-size:15px">Moje heslo (vedúci)</h3>
+        <form onsubmit="return false" style="margin:0"><input type="text" name="username" autocomplete="username" value="${esc(MANAGER_EMAIL)}" hidden>
+          <input type="password" id="pwCur" placeholder="Súčasné heslo" autocomplete="current-password">
+          <input type="password" id="pwNew" placeholder="Nové heslo" autocomplete="new-password">
+          <input type="password" id="pwNew2" placeholder="Nové heslo znova" autocomplete="new-password" onkeydown="if(event.key==='Enter')chgMyPw()"></form>
+        ${pwMsgHtml(ui.pwMsg)}<button class="btn" style="width:100%"${dis} onclick="chgMyPw()">${ui.pwBusy === 'me' ? 'Mením heslo…' : 'Zmeniť moje heslo'}</button>
+        <h3 style="margin:20px 0 8px;font-size:15px">Heslo zariadení (tablet a mobily zamestnancov)</h3>
+        <p class="empty" style="margin:0 0 8px;color:var(--yellow)">⚠ Po zmene sa všetky zariadenia do hodiny odhlásia a na Úvode bude treba zadať nové heslo (raz na každom zariadení). Rob to mimo prevádzky.</p>
+        <form onsubmit="return false" style="margin:0"><input type="text" name="username" autocomplete="username" value="${esc(DEVICE_EMAIL)}" hidden>
+          <input type="password" id="dpCur" placeholder="Súčasné heslo zariadení" autocomplete="current-password">
+          <input type="password" id="dpNew" placeholder="Nové heslo zariadení" autocomplete="new-password">
+          <input type="password" id="dpNew2" placeholder="Nové heslo zariadení znova" autocomplete="new-password" onkeydown="if(event.key==='Enter')chgDevPw()"></form>
+        ${pwMsgHtml(ui.dpMsg)}<button class="btn" style="width:100%"${dis} onclick="chgDevPw()">${ui.pwBusy === 'dev' ? 'Mením heslo…' : 'Zmeniť heslo zariadení'}</button>`;
+  }
+  function pwErrMsg(e) {
+    const c = String((e && e.code) || '');
+    if (c === 'auth/wrong-password' || c === 'auth/invalid-credential' || c === 'auth/invalid-login-credentials') return 'Súčasné heslo nesedí.';
+    if (c === 'auth/weak-password') return 'Nové heslo je slabé (aspoň 8 znakov).';
+    if (c === 'auth/too-many-requests') return 'Veľa pokusov – skús to o pár minút.';
+    if (c === 'auth/network-request-failed') return 'Bez internetu – skús znova.';
+    if (c === 'auth/requires-recent-login') return 'Odhlás sa, prihlás sa znova a skús to ešte raz.';
+    return 'Nepodarilo sa (' + (c || '?') + ').';
+  }
+  // prečíta 3 políčka a hneď ich vyčistí – po KAŽDOM pokuse (aj pri chybe či zrušení) ostanú prázdne
+  function pwTake(ids) { const v = ids.map(id => ($(id) || {}).value || ''); ids.forEach(id => { if ($(id)) $(id).value = ''; }); return v; }
+  function pwCheck(cur, nw, nw2, noCur) {
+    if (!cur) return noCur;
+    if (nw.length < 8) return 'Nové heslo musí mať aspoň 8 znakov.';
+    if (nw !== nw2) return 'Nové heslá sa nezhodujú.';
+    if (nw === cur) return 'Nové heslo musí byť iné ako súčasné.';
+    return '';
+  }
+  const pwAllowed = () => isMgr && isMgrAuth && !viewAs && !ui.pwBusy;
+  async function chgMyPw() {
+    if (!pwAllowed()) return;
+    blurNow();
+    const [cur, nw, nw2] = pwTake(['pwCur', 'pwNew', 'pwNew2']);
+    const bad = pwCheck(cur, nw, nw2, 'Zadaj súčasné heslo.');
+    if (bad) { ui.pwMsg = { t: bad }; return render(); }
+    ui.pwBusy = 'me'; ui.pwMsg = null; render();
+    try {
+      const u = firebase.auth().currentUser;
+      await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, cur));
+      await u.updatePassword(nw);
+      ui.pwMsg = { t: '✅ Heslo zmenené. Na ostatných mobiloch, kde si prihlásený ako vedúci, sa prihlás znova novým heslom.', ok: true };
+    } catch (e) { ui.pwMsg = { t: pwErrMsg(e) }; }
+    ui.pwBusy = ''; pwTake(['pwCur', 'pwNew', 'pwNew2']); render();
+  }
+  async function chgDevPw() {
+    if (!pwAllowed()) return;
+    blurNow();
+    const [cur, nw, nw2] = pwTake(['dpCur', 'dpNew', 'dpNew2']);
+    const bad = pwCheck(cur, nw, nw2, 'Zadaj súčasné heslo zariadení.');
+    if (bad) { ui.dpMsg = { t: bad }; return render(); }
+    if (!confirm('Po zmene sa všetky zariadenia do hodiny odhlásia a na Úvode bude treba zadať nové heslo (raz na každom zariadení). Rob to mimo prevádzky.\n\nZmeniť heslo zariadení teraz?')) { ui.dpMsg = null; return render(); }
+    ui.pwBusy = 'dev'; ui.dpMsg = null; render();
+    try {
+      // druhá, dočasná Firebase appka bez uloženého prihlásenia → vedúci na tomto mobile ostane prihlásený ako vedúci
+      const app2 = firebase.initializeApp(firebase.app().options, 'cp-pw-' + Date.now());
+      try { await app2.auth().setPersistence(firebase.auth.Auth.Persistence.NONE);
+            const c = await app2.auth().signInWithEmailAndPassword(DEVICE_EMAIL, cur);
+            await c.user.updatePassword(nw); }
+      finally { try { await app2.auth().signOut(); } catch (e) {} try { await app2.delete(); } catch (e) {} }
+      if (ls.get('cp_devpw')) ls.set('cp_devpw', nw);   // tento mobil si pamätal heslo zariadení → hneď nové (inak by sa o hodinu odhlásil)
+      ui.dpMsg = { t: '✅ Heslo zariadení zmenené. Zariadenia sa do hodiny odhlásia – na Úvode zadaj nové heslo.', ok: true };
+    } catch (e) { ui.dpMsg = { t: pwErrMsg(e) }; }
+    ui.pwBusy = ''; pwTake(['dpCur', 'dpNew', 'dpNew2']); render();
   }
 
   const allowed = key => isMgr || !me || ((access.e || {})[enc(me)] || {})[key] !== false;
@@ -354,6 +480,17 @@
       <p style="margin:0 0 8px;color:var(--muted);font-size:13px">Stačí raz na každom mobile / tablete – heslo zariadenia povie vedúci, prehliadač si ho zapamätá. Bez toho sa nenačíta nič (ani zoznam mien na prihlásenie, Smeny či Objednávky).</p>
       <form onsubmit="return false" style="margin:0"><input type="text" name="username" autocomplete="username" value="${DEVICE_EMAIL}" hidden><input type="password" id="dPass" placeholder="Heslo zariadenia" autocomplete="current-password" onkeydown="if(event.key==='Enter')devLogin()"></form>
       <div class="err">${esc(devErr)}</div><button class="btn" style="width:100%" onclick="devLogin()">Prihlásiť zariadenie</button></div>`;
+  // 🚪 (2026-12-08) Zabudnúť heslo zariadenia na tomto mobile (napr. súkromný mobil zamestnanca). Bežné „odhlásiť“ heslo nechá
+  // (zariadenie sa samo prihlási znova) – toto ho zmaže, odhlási aj zariadenie a ukáže prihlásenie zariadenia.
+  const devForget = () => ls.get('cp_devpw') ? '<div style="text-align:center"><button class="link" onclick="forgetDevice()">🚪 Zabudnúť heslo zariadenia na tomto mobile</button></div>' : '';
+  async function forgetDevice() {
+    if (!confirm('Tento mobil zabudne heslo zariadení a odhlási sa. Pokračovať?')) return;
+    ls.del('cp_devpw');
+    try { await firebase.auth().signOut(); } catch (e) {}
+    me = ''; viewAs = ''; ls.del('cp_viewAs'); ls.del('cp_myname'); ls.set('waiter', JSON.stringify(''));
+    ui = { mgrForm: false, err: '', shopOpen: false, accOpen: false, handDraft: '' };
+    devNeed = true; devErr = ''; toast('🚪 Heslo zariadenia je zabudnuté'); render();
+  }
   async function logout() {
     if (isMgrAuth) { try { await firebase.auth().signOut(); } catch (e) {} }   // zariadenie sa potom prihlási znova samo (uloženým heslom)
     me = ''; viewAs = ''; ls.del('cp_viewAs'); ls.del('cp_myname'); ls.set('waiter', JSON.stringify(''));
@@ -384,7 +521,7 @@
   const tdRecur = t => t.recur !== undefined && t.recur !== null;
   function tdRecurStart(wd) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() - wd + 7) % 7)); return d.getTime(); }
   const tdRollLimit = t => (typeof t.roll === 'number' && t.roll >= 0) ? t.roll : null;
-  const tdPeople = k => { const o = (upcoming && upcoming[k]) || {}; return o.off ? [] : (o.employees || []); };
+  const tdPeople = k => { const o = (upcoming && upcoming[k]) || {}; return o.off ? [] : (Array.isArray(o.employees) ? o.employees : Object.values(o.employees || {})); };   // (2026-12-08) zlý tvar dát nesmie zhodiť úvod
   function tdRolledDay(t) {
     if (!t.day || tdRecur(t) || t.done) return '';
     const tk = iso(new Date()); if (t.day >= tk) return '';
@@ -408,7 +545,7 @@
   function hubTodos() {
     if (featCfg.todos === false) return [];
     const tk = iso(new Date()), dayStart = new Date(tk + 'T00:00:00').getTime();
-    return Object.entries(todos || {}).map(([id, t]) => ({ id, ...t })).filter(t => t && typeof t.text === 'string' && t.text.trim() && !tdExpired(t) && tdCan(t))
+    return Object.entries(todos || {}).map(([id, t]) => ({ ...t, id })).filter(t => t && typeof t.text === 'string' && t.text.trim() && !tdExpired(t) && tdCan(t))
       .filter(t => tdRecur(t) ? (!tdDone(t) || t.doneAt >= dayStart) : (t.day ? tdTarget(t) === tk : !t.done))
       .sort((a, b) => (tdDone(a) - tdDone(b)) || String(a.text).localeCompare(String(b.text), 'sk'));
   }
@@ -430,7 +567,7 @@
   }
   let tdBusy = false;
   async function toggleHubTodo(id, val) {
-    const t = (todos || {})[id]; if (!t || tdBusy || !tdCan({ id, ...t })) return;
+    const t = (todos || {})[id]; if (!t || tdBusy || !tdCan({ ...t, id })) return;
     tdBusy = true;
     const base = { done: !!val, doneAt: val ? firebase.database.ServerValue.TIMESTAMP : null };
     try { await firebase.database().ref('todos/' + id).update({ ...base, doneBy: val ? whoAmI().slice(0, 60) : null }); }
@@ -445,7 +582,8 @@
   function latestNotice(key) {
     return Object.values(notices || {}).filter(n => n && n.text && (!n.expires || n.expires >= key)).sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
   }
-  const boardOpen = () => Object.entries(board || {}).map(([id, b]) => ({ id, ...b })).filter(b => b && typeof b.text === 'string' && !b.done).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  // (2026-12-08) kľúč z Firebase ide do objektu AŽ ZA údajmi – vnútorné pole „id“ ho nesmie prepísať (všade nižšie rovnako)
+  const boardOpen = () => Object.entries(board || {}).map(([id, b]) => ({ ...b, id })).filter(b => b && typeof b.text === 'string' && !b.done).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 
   // ---- odovzdávka smeny (meta/handover) ----
   async function sendHandover() {
@@ -475,7 +613,7 @@
     catch (e) { toast('Nepodarilo sa uložiť.'); }
   }
   // ---- 🔧 Čo treba spraviť (meta/worklist/{id} = {text, author, createdAt, done, doneAt, doneBy}) – 2026-10-22 ----
-  const workOpen = () => Object.entries(worklist || {}).map(([id, w]) => ({ id, ...w })).filter(w => w && typeof w.text === 'string' && !w.done).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const workOpen = () => Object.entries(worklist || {}).map(([id, w]) => ({ ...w, id })).filter(w => w && typeof w.text === 'string' && !w.done).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   async function addWork() {
     const text = ($('wText').value || '').trim().slice(0, 160); blurNow();
     if (!text) { toast('Napíš, čo treba spraviť.'); return; }
@@ -531,16 +669,18 @@
   // ---- vykreslenie ----
   let loginHtml = '', homeHtml = '';   // čo je práve vykreslené na prihlasovacej a na hlavnej obrazovke
   // (2026-11-05) prekreslenie nesmie zmazať rozpísané heslo: po skrytí klávesnice políčko nemá fokus a živá zmena dát by ho vymazala
+  const PW_IDS = ['pwCur', 'pwNew', 'pwNew2', 'dpCur', 'dpNew', 'dpNew2'];   // (2026-12-08) 🔑 Heslá v Nastaveniach
   function writeApp(app, html) {
-    const d = ($('dPass') || {}).value, m = ($('mPass') || {}).value;
+    const d = ($('dPass') || {}).value, m = ($('mPass') || {}).value, pv = PW_IDS.map(id => ($(id) || {}).value);
     app.innerHTML = html;
     if (d && $('dPass')) $('dPass').value = d;
     if (m && $('mPass')) $('mPass').value = m;
+    PW_IDS.forEach((id, i) => { if (pv[i] && $(id)) $(id).value = pv[i]; });
   }
   function render() {
     // nerušiť písanie odovzdávky / prihlasovacích údajov pri živej zmene dát
     const ae = document.activeElement && document.activeElement.id;
-    if (ae === 'hText' || ae === 'lCode' || ae === 'mPass' || ae === 'dPass' || ae === 'bText' || ae === 'bQty' || ae === 'wText') return;
+    if (ae === 'hText' || ae === 'lCode' || ae === 'mPass' || ae === 'dPass' || ae === 'bText' || ae === 'bQty' || ae === 'wText' || PW_IDS.includes(ae)) return;
     const app = $('app');
     const logged = !!me || isMgr;
     const head = `<div class="top"><div class="logo">CP</div><div class="brand"><b>CHILL POINT</b><small>Laser aréna Trnava</small></div>
@@ -556,7 +696,7 @@
           <input id="lCode" inputmode="numeric" placeholder="Tvoj kód (rovnaký ako v Smenách)" autocomplete="off" oninput="ui.lCode=this.value" onkeydown="if(event.key==='Enter')empLogin()">
           <div class="err">${esc(ui.err)}</div><button class="btn" style="width:100%" onclick="empLogin()">Prihlásiť</button>
           <button class="link" onclick="ui.mgrForm=true;ui.err='';render()">Prihlásiť ako vedúci</button>`}
-        </div>${installTile()}<footer>🏠 Úvod (index.html) · verzia 2026-12-03b</footer>`;
+        </div>${devForget()}${installTile()}<footer>🏠 Úvod (index.html) · verzia 2026-12-08b</footer>`;
       // (2026-11-04) Rovnaký obsah sa neprekresľuje: iPhone po výbere zo zoznamu stratí fokus, focusout zavolá render() a nové políčka
       // by zmazali vybrané meno aj rozpísaný kód či heslo – zamestnanec sa potom nevedel prihlásiť. Keď sa obsah naozaj zmení, meno a kód vráti ui.
       homeHtml = '';
@@ -570,15 +710,15 @@
     loginHtml = '';
     // (2026-11-15) ⚙ Nastavenia – samostatná stránka, len vedúci (openSet)
     if (isMgr && ui.page === 'set') {
-      const html = head + setPageHtml() + `<footer>🏠 Úvod (index.html) · verzia 2026-12-03b</footer>`;
+      const html = head + setPageHtml() + `<footer>🏠 Úvod (index.html) · verzia 2026-12-08b</footer>`;
       if (html !== homeHtml) { writeApp(app, html); homeHtml = html; }
       return;
     }
-    const bd = bizDate(), key = iso(bd), ppl = (day && !day.off ? (day.employees || []) : []).filter(Boolean);
+    const bd = bizDate(), key = iso(bd), ppl = (day && !day.off ? (Array.isArray(day.employees) ? day.employees : Object.values(day.employees || {})) : []).filter(Boolean);
     const hubTd = hubTodos(), tdLeft = hubTd.filter(t => !tdDone(t)).length;
     const td = todayTodos(key), resN = todayReservations(key), miss = boardOpen(), notice = latestNotice(key);
     // odovzdávky za posledné 3 dni, najnovšie hore
-    const hands = Object.entries(handover || {}).map(([id, h]) => ({ id, ...h })).filter(h => h && h.text && h.t > Date.now() - 3 * 864e5).sort((a, b) => b.t - a.t).slice(0, 5);
+    const hands = Object.entries(handover || {}).map(([id, h]) => ({ ...h, id })).filter(h => h && h.text && h.t > Date.now() - 3 * 864e5).sort((a, b) => b.t - a.t).slice(0, 5);
     const cntStr = `${miss.length}`;
     let html = head + devCard();
     // vedúci, ktorý sa práve pozerá ako zamestnanec: lišta hore (prepnúť na iného / späť). Výber je v Nastaveniach dole.
@@ -636,7 +776,7 @@
         <h3 style="margin:0 0 6px"><span>☑ Dnešné úlohy</span><span style="font-size:13px;color:var(--muted)">${hubTd.length ? `${hubTd.length - tdLeft} / ${hubTd.length} hotové` : ''}</span></h3>
         ${hubTd.length ? '' : '<div class="empty" style="margin:0">Na dnes nemáš žiadne úlohy 👍</div>'}
         ${hubTd.map(t => { const dn = tdDone(t), rolled = !tdRecur(t) && t.day && t.day < tk0;
-          return `<button onclick="toggleHubTodo('${t.id}',${!dn})" style="display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-top:1px solid #26292d;padding:10px 0;color:inherit;font:inherit;cursor:pointer">
+          return `<button onclick="toggleHubTodo(${jsArg(t.id)},${!dn})" style="display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-top:1px solid #26292d;padding:10px 0;color:inherit;font:inherit;cursor:pointer">
             <span style="flex:none;width:26px;height:26px;border:2px solid ${dn ? 'var(--green)' : '#6b6e73'};background:${dn ? 'var(--green)' : 'transparent'};color:#111;display:grid;place-items:center;font-weight:900">${dn ? '✓' : ''}</span>
             <span style="flex:1;min-width:0;font-size:15px;line-height:1.35${dn ? ';opacity:.55' : ''}">${dn ? `<s>${esc(t.text)}</s>` : esc(t.text)}
               <small style="display:block;color:var(--muted);font-size:12px">${[tdRecur(t) ? '🔁 opakuje sa' : '', rolled ? `↪ presunuté z ${Number(t.day.slice(8))}. ${Number(t.day.slice(5, 7))}.` : '', t.assignee ? '→ ' + esc(t.assignee) : '', dn && t.doneBy ? '✓ ' + esc(t.doneBy) : ''].filter(Boolean).join(' · ')}</small></span></button>`; }).join('')}
@@ -647,8 +787,8 @@
       html += `<div class="card hand"><h3><span>📝 Odovzdávka smeny</span></h3>
         ${hands.length ? hands.map(h => { const reads = Object.keys(h.r || {}).map(k => { try { return decodeURIComponent(k); } catch (e) { return k; } });
           const mine = me && reads.includes(me);
-          return `<div class="hitem"><p>${esc(h.text)}</p><div class="meta"><span>${esc(h.author || '')} · ${new Date(h.t).getDate()}. ${new Date(h.t).getMonth() + 1}. ${hhmm(h.t)}${isMgr ? ` · prečítali: ${reads.length ? esc(reads.join(', ')) : 'zatiaľ nikto'}` : ''}</span>
-            <span>${me && h.author !== me ? (mine ? '<span style="color:var(--green)">✓ prečítané</span>' : `<button class="btn sm" onclick="markRead('${h.id}')">✓ Prečítané</button>`) : ''}${isMgr ? ` <button class="btn sm ghost" onclick="delHandover('${h.id}')">🗑</button>` : ''}</span></div></div>`; }).join('')
+          return `<div class="hitem"><p>${esc(h.text)}</p><div class="meta"><span>${esc(h.author || '')} · ${isNum(h.t) ? dm(h.t) + ' ' + hhmm(h.t) : '?'}${isMgr ? ` · prečítali: ${reads.length ? esc(reads.join(', ')) : 'zatiaľ nikto'}` : ''}</span>
+            <span>${me && h.author !== me ? (mine ? '<span style="color:var(--green)">✓ prečítané</span>' : `<button class="btn sm" onclick="markRead(${jsArg(h.id)})">✓ Prečítané</button>`) : ''}${isMgr ? ` <button class="btn sm ghost" onclick="delHandover(${jsArg(h.id)})">🗑</button>` : ''}</span></div></div>`; }).join('')
           : '<div class="empty">Zatiaľ žiadna odovzdávka za posledné 3 dni.</div>'}
         <div style="margin-top:12px"><textarea id="hText" maxlength="600" placeholder="Čo má vedieť ďalšia smena? (napr. došiel ľad, zbraň č. 4 nefunguje…)" oninput="ui.handDraft=this.value">${esc(ui.handDraft)}</textarea>
           <button class="btn sm" onclick="sendHandover()">Uložiť odovzdávku</button></div>
@@ -675,10 +815,10 @@
       // otvorené položky s tlačidlom "✓ doplnené/kúpené", vybavené (7 dní) s "↺ vrátiť", vedúci môže mazať
       // jeden zoznam "Kúpiť" (staré položky typu "chýba" sú v ňom tiež)
       const row = b => `<div class="it" style="display:flex;align-items:center;gap:8px"><span style="flex:1;min-width:0">🛒 <b>${esc(b.text)}</b>${b.qty ? ' · ' + esc(b.qty) : ''} <small>${esc(b.author || '')}</small></span>
-        <button class="btn sm" onclick="setBoardDone('${b.id}',true)">✓ kúpené</button>${isMgr ? `<button class="btn sm ghost" onclick="delBoard('${b.id}')">🗑</button>` : ''}</div>`;
+        <button class="btn sm" onclick="setBoardDone(${jsArg(b.id)},true)">✓ kúpené</button>${isMgr ? `<button class="btn sm ghost" onclick="delBoard(${jsArg(b.id)})">🗑</button>` : ''}</div>`;
       const doneRow = b => `<div class="it" style="display:flex;align-items:center;gap:8px;opacity:.55"><span style="flex:1;min-width:0"><s>🛒 ${esc(b.text)}${b.qty ? ' · ' + esc(b.qty) : ''}</s></span>
-        <button class="btn sm ghost" onclick="setBoardDone('${b.id}',false)">↺ vrátiť</button>${isMgr ? `<button class="btn sm ghost" onclick="delBoard('${b.id}')">🗑</button>` : ''}</div>`;
-      const doneList = Object.entries(board || {}).map(([id, b]) => ({ id, ...b })).filter(b => b && typeof b.text === 'string' && b.done && (b.doneAt || 0) > Date.now() - 7 * 864e5).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+        <button class="btn sm ghost" onclick="setBoardDone(${jsArg(b.id)},false)">↺ vrátiť</button>${isMgr ? `<button class="btn sm ghost" onclick="delBoard(${jsArg(b.id)})">🗑</button>` : ''}</div>`;
+      const doneList = Object.entries(board || {}).map(([id, b]) => ({ ...b, id })).filter(b => b && typeof b.text === 'string' && b.done && (b.doneAt || 0) > Date.now() - 7 * 864e5).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
       html += `<div><button class="tile" id="shopTile" onclick="ui.shopOpen=!ui.shopOpen;render()"><span class="ic">🛒</span><span class="tx"><b>Čo treba kúpiť${miss.length ? `<span class="badge">${cntStr}</span>` : ''}</b><span>${miss.length ? `Kúpiť: ${miss.length}` : 'Netreba nič kúpiť 👍'}</span></span><span class="arr">${ui.shopOpen ? '▴' : '▾'}</span></button>
         <div class="shop ${ui.shopOpen ? 'open' : ''}">
           <div style="padding-top:12px">
@@ -692,11 +832,11 @@
     }
     if (isMgr) {   // (2026-10-26) „Čo treba spraviť“ vidí len vedúci
       // (2026-10-22) 🔧 Čo treba spraviť – pracovné veci, nie viazané na smenu (meta/worklist)
-      const wOpen = workOpen(), wDone = Object.entries(worklist || {}).map(([id, w]) => ({ id, ...w })).filter(w => w && w.text && w.done && (w.doneAt || 0) > Date.now() - 7 * 864e5).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-      const wRow = w => `<div class="it" style="display:flex;align-items:center;gap:8px"><span style="flex:1;min-width:0">🔧 <b>${esc(w.text)}</b> <small>${esc(w.author || '')}${w.createdAt ? ' · ' + new Date(w.createdAt).getDate() + '. ' + (new Date(w.createdAt).getMonth() + 1) + '.' : ''}</small></span>
-        <button class="btn sm" onclick="setWorkDone('${w.id}',true)">✓ hotovo</button>${isMgr ? `<button class="btn sm ghost" onclick="delWork('${w.id}')">🗑</button>` : ''}</div>`;
+      const wOpen = workOpen(), wDone = Object.entries(worklist || {}).map(([id, w]) => ({ ...w, id })).filter(w => w && w.text && w.done && (w.doneAt || 0) > Date.now() - 7 * 864e5).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+      const wRow = w => `<div class="it" style="display:flex;align-items:center;gap:8px"><span style="flex:1;min-width:0">🔧 <b>${esc(w.text)}</b> <small>${esc(w.author || '')}${w.createdAt ? ' · ' + dm(w.createdAt) : ''}</small></span>
+        <button class="btn sm" onclick="setWorkDone(${jsArg(w.id)},true)">✓ hotovo</button>${isMgr ? `<button class="btn sm ghost" onclick="delWork(${jsArg(w.id)})">🗑</button>` : ''}</div>`;
       const wDoneRow = w => `<div class="it" style="display:flex;align-items:center;gap:8px;opacity:.55"><span style="flex:1;min-width:0"><s>🔧 ${esc(w.text)}</s> <small>${esc(w.doneBy || '')}</small></span>
-        <button class="btn sm ghost" onclick="setWorkDone('${w.id}',false)">↺ vrátiť</button>${isMgr ? `<button class="btn sm ghost" onclick="delWork('${w.id}')">🗑</button>` : ''}</div>`;
+        <button class="btn sm ghost" onclick="setWorkDone(${jsArg(w.id)},false)">↺ vrátiť</button>${isMgr ? `<button class="btn sm ghost" onclick="delWork(${jsArg(w.id)})">🗑</button>` : ''}</div>`;
       html += `<div><button class="tile" id="workTile" onclick="ui.workOpen=!ui.workOpen;render()" style="border-left-color:#4aa3ff"><span class="ic">🔧</span><span class="tx"><b>Čo treba spraviť${wOpen.length ? `<span class="badge">${wOpen.length}</span>` : ''}</b><span>${wOpen.length ? `Úloh: ${wOpen.length}` : 'Nič netreba 👍'}</span></span><span class="arr">${ui.workOpen ? '▴' : '▾'}</span></button>
         <div class="shop ${ui.workOpen ? 'open' : ''}">
           <div style="padding-top:12px;display:grid;grid-template-columns:1fr auto;gap:6px">
@@ -713,7 +853,7 @@
         <button class="tile" style="border-left-color:var(--muted)" onclick="openSet()"><span class="ic">⚙</span><span class="tx"><b>Nastavenia</b><span>Objednávky, Smeny, Rezervácie a prístupy zamestnancov – všetko na jednom mieste</span></span><span class="arr">›</span></button>`;
     }
     html += `<!-- pri nahrávaní na GitHub skontroluj: tento súbor = index.html (ÚVODNÁ stránka); Smeny = smeny.html -->
-      <footer>🏠 Úvod (index.html) · verzia 2026-12-03b</footer>`;
+      <footer>🏠 Úvod (index.html) · verzia 2026-12-08b</footer>`;
     if (html !== homeHtml) { writeApp(app, html); homeHtml = html; }   // rovnaký obsah sa neprekresľuje (ťuknutie po skrytí klávesnice by sa stratilo)
   }
 
@@ -750,9 +890,11 @@
     let rsQ = 0;
     const renderSoon = () => { if (rsQ) return; const go = () => { rsQ = 0; render(); }; rsQ = document.hidden ? setTimeout(go, 50) : requestAnimationFrame(go); };
     const on = (path, set) => watch(db.ref(path), s => { set(s.val()); renderSoon(); }, () => { set(null); renderSoon(); });
+    // (2026-12-08b) uzol so záznamami, ktoré vie zapísať zariadenie: dict (aj kľúč „__proto__“ ostane záznamom) + f = oprava záznamu
+    const onDict = (path, set, f) => watch(db.ref(path), s => { set(dict(s, f)); renderSoon(); }, () => { set(null); renderSoon(); });
     // deň sa mení o 6:00 - pri zmene sa prepojí na nový deň
     let dayKey = '';
-    const watchDay = () => { const k = iso(bizDate()); if (!subs.length || k === dayKey) return; if (dayKey) db.ref('schedule/days/' + dayKey).off(); dayKey = k; on('schedule/days/' + k, v => { day = v || {}; }); };
+    const watchDay = () => { const k = iso(bizDate()); if (!subs.length || k === dayKey) return; if (dayKey) db.ref('schedule/days/' + dayKey).off(); dayKey = k; on('schedule/days/' + k, v => { day = normDay(v); }); };
     setInterval(() => { watchDay(); render(); }, 60000);
     function startData() {
       if (subs.length) return;
@@ -760,18 +902,18 @@
         if (me && !viewAs && emps.length && !emps.some(e => e.name === me)) { me = ''; ls.del('cp_myname'); ls.set('waiter', JSON.stringify('')); }   // odstránený zo zoznamu sa odhlási (prázdny zoznam = nenačítaný)
       });
       on('todos', v => { todos = v || {}; });
-      on('board', v => { board = v || {}; });
+      onDict('board', v => { board = v || {}; });
       on('notices', v => { notices = v || {}; });
       on('settings/hubAccess', v => { access = v || {}; });
       dayKey = ''; watchDay();
       // (2026-10-19) 📅 Moje najbližšie smeny + 📋 Na vybavenie – dni od 60 dní dozadu (kvôli „vzal/a som si“) dopredu
       const from = new Date(); from.setDate(from.getDate() - 60);
-      watch(db.ref('schedule/days').orderByKey().startAt(iso(from)).limitToFirst(150), s => { upcoming = s.val() || {}; renderSoon(); }, () => { upcoming = {}; });
-      on('swaps', v => { swaps = v || {}; });
+      watch(db.ref('schedule/days').orderByKey().startAt(iso(from)).limitToFirst(150), s => { upcoming = normDays(s); renderSoon(); }, () => { upcoming = {}; });
+      onDict('swaps', v => { swaps = v || {}; });
       on('settings/min', v => { minCfg = v || {}; });
       on('settings/weekdays', v => { weekCfg = v || {}; });
       on('settings/features', v => { featCfg = v || {}; });
-      on('queue', v => { queue = v || {}; }); on('meta/handover', v => { handover = v || {}; }); on('meta/worklist', v => { worklist = v || {}; });
+      onDict('queue', v => { queue = v || {}; }, normQueue); onDict('meta/handover', v => { handover = v || {}; }, normHand); onDict('meta/worklist', v => { worklist = v || {}; }, normWork);
       laserBk = {}; watch(db.ref(`laser/${laserEnv}/bookings`), s => { laserBk = s.val() || {}; renderSoon(); }, () => { laserBk = null; });
     }
     function stopData() { subs.forEach(f => f()); subs = []; dayKey = ''; }

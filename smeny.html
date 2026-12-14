@@ -725,7 +725,7 @@
     <div class="legend" id="legend"></div>
     <footer>Každý deň je otvorený na prihlásenie, kým ho vedúci nezavrie. Potom už zmeny robí iba vedúci.
       <!-- pri nahrávaní na GitHub skontroluj: tento súbor = smeny.html (Smeny); index.html je úvodná stránka; pri každej úprave zmeň dátum -->
-      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-03b· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
+      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-08b· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
   </main>
 
   <!-- všetky nastavenia vedúceho pokope (tlačidlo ⚙ Nastavenia hore); obsah #settingsSection sa sem presunie pri štarte -->
@@ -1348,7 +1348,8 @@
   const hubAllowed=(name,key)=>{ const k=encodeURIComponent(name).replace(/\./g,'%2E'); return ((hubAccess.e||{})[k]||{})[key]!==false; };
   let checkCfg={open:[],close:[]}, checkRef=null, ckDraft='', ckDirty=false, myTakenDraft='';
   // "vzal/a som si" - výber položiek z cenníka kliknutím (my = zamestnanec sám sebe, mgr = vedúci zapisuje za niekoho)
-  let takenCarts={ my:{}, mgr:{} }, takenCat={ my:'', mgr:'' }, takenDay={ my:'', mgr:'' }, mgrTakenEmp='', mgrTakenNote='', takenSaving=false;
+  // (bod 4 doplnky) košík podľa názvu položky je slovník bez prototypu – položka "__proto__" / "constructor" z cenníka je obyčajný kľúč
+  let takenCarts={ my:Object.create(null), mgr:Object.create(null) }, takenCat={ my:'', mgr:'' }, takenDay={ my:'', mgr:'' }, mgrTakenEmp='', mgrTakenNote='', takenSaving=false;
   // "spravil/a som navyše" priamo z okna Úlohy a navyše (zamestnanec za seba, vedúci za vybraného zamestnanca)
   let extraDraft='', extraDay='', extraEmp='', extraSaving=false;
   let tplCfg={call:'',notice:''}, tplRef=null;
@@ -1376,9 +1377,54 @@
   const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   function todayKey(){ return iso(new Date()); }
   function esc(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  // (bod 4) číslo do HTML (atribút / štýl): čokoľvek iné ako konečné číslo = 0
+  const numArg = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  // (bod 4) kľúč dňa musí byť skutočný dátum RRRR-MM-DD (zariadenie vie pod schedule/days zapísať ľubovoľný kľúč)
+  const validDayKey = k => /^\d{4}-\d{2}-\d{2}$/.test(k) && iso(new Date(k+'T12:00'))===k;
+  // (bod 4) zoznam mien: pole reťazcov; objekt / reťazec / číslo zo zariadenia sa prevedie (inak .includes/.map/new Set spadnú)
+  const strArr = v => Array.isArray(v) ? v.filter(x=>typeof x==='string') : (v && typeof v==='object') ? Object.values(v).filter(x=>typeof x==='string') : (typeof v==='string' && v ? [v] : []);
+  // (bod 4 doplnky) niektoré polia zo zariadenia nemajú v pravidlách typ – môže v nich byť aj objekt, ktorý pri prevode na text / číslo
+  // vyhodí chybu (napr. {toString:1}); numT = čas / číslo (iné ako konečné číslo = 0), strV / numV = String() / Number()||0, len objekt = '' / 0,
+  // dict = slovník bez prototypu (meno "__proto__" / "constructor" je v ňom obyčajný kľúč), hasOwn = len vlastný kľúč
+  const numT = v => (typeof v==='number' && Number.isFinite(v)) ? v : 0;
+  const strV = v => (v!==null && typeof v==='object') ? '' : String(v);
+  const numV = v => (v!==null && typeof v==='object') ? 0 : (Number(v)||0);
+  const dict = () => Object.create(null);
+  const hasOwn = (o,k) => !!o && typeof o==='object' && Object.prototype.hasOwnProperty.call(o,k);
+  // (bod 4 doplnky) uzol z Firebase ako slovník: snap.val() v SDK priradí kľúč "__proto__" (zo zariadenia) ako prototyp – záznam zmizne
+  // a jeho deti sa dedia; cez forEach ostane obyčajným kľúčom (Kontrola údajov ho ukáže a vie zmazať)
+  const snapDict = snap => { const o=dict(); snap.forEach(c=>{ o[c.key]=c.val(); }); return o; };
+  // (bod 4 doplnky) záznam s časom t (dl, ck): t, ktoré nie je číslo, sa v kópii záznamu nahradí 0 (zobrazí sa bez času), inak ten istý objekt
+  const normT = e => (!e || typeof e!=='object' || Array.isArray(e) || e.t===undefined || numT(e.t)===e.t) ? e : { ...e, t:numT(e.t) };
+  // (bod 4 doplnky) zoznam záznamov (objekt alebo pole): fn na každý; ak sa nič nezmenilo, vráti ten istý objekt
+  function normMap(m, fn){
+    if(!m || typeof m!=='object') return m;
+    let o=m; Object.keys(m).forEach(id=>{ const v=m[id], w=fn(v); if(w!==v){ if(o===m) o=Array.isArray(m) ? m.slice() : {...m}; o[id]=w; } });
+    return o;
+  }
+  // (bod 4) rozvrh pri načítaní: neplatné dni (zlý kľúč alebo nie objekt) idú bokom do bad (Kontrola údajov ich ukáže a vie zmazať),
+  // employees/na/reservations v nečakanom tvare sa opravia v kópii dňa; správne dáta ostanú presne tie isté objekty
+  // fixed = počet opravených dní (uložená kópia s takým dňom je pokazená – applyCache ju zahodí ako doteraz, keď sa nedala vykresliť)
+  // (bod 4 doplnky) čas t v záznamoch dl a ck/<typ> sa opraví mäkko (set) – do fixed sa nepočíta, kópia rozvrhu ostáva použiteľná
+  function normSchedule(raw){
+    const days={}, bad=dict(); let fixed=0;   // (bod 4 doplnky) bad = slovník bez prototypu (kľúč dňa "__proto__" sa nestratí, Kontrola údajov ho ukáže)
+    Object.keys(raw||{}).forEach(k=>{
+      const d0=raw[k];
+      if(!validDayKey(k) || !d0 || typeof d0!=='object' || Array.isArray(d0)){ bad[k]=d0; return; }
+      let d=d0, hard=false; const set=(f,v)=>{ if(d===d0) d={...d0}; d[f]=v; }, fix=(f,v)=>{ if(!hard){ hard=true; fixed++; } set(f,v); };
+      ['employees','na'].forEach(f=>{ const v=d0[f]; if(v===undefined) return; const a=strArr(v); if(!Array.isArray(v) || a.length!==v.length) fix(f,a); });
+      const r=d0.reservations;
+      if(r!==undefined){ const a=(Array.isArray(r) ? r : (r && typeof r==='object') ? Object.values(r) : []).filter(x=>x && typeof x==='object'); if(!Array.isArray(r) || a.length!==r.length) fix('reservations',a); }
+      const dl=normMap(d0.dl, normT); if(dl!==d0.dl) set('dl',dl);
+      const ck=normMap(d0.ck, m=>normMap(m, normT)); if(ck!==d0.ck) set('ck',ck);
+      days[k]=d;
+    });
+    return { days, bad, fixed };
+  }
   function randomCode(){ return String(Math.floor(1000+Math.random()*9000)); }
   function uid(prefix){ return prefix+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
-  function dayObj(key){ return (schedule.days && schedule.days[key]) || {reservations:[]}; }
+  // (bod 4 doplnky) len skutočný deň z rozvrhu – kľúč zo záznamu zariadenia ("__proto__", "constructor") nesmie vrátiť nič zdedené
+  function dayObj(key){ return (hasOwn(schedule.days, key) && schedule.days[key]) || {reservations:[]}; }
   function showToast(msg,ms){
     const host=$('toastHost'); const t=document.createElement('div'); t.className='toast'; t.textContent=msg;
     host.appendChild(t); setTimeout(()=>{ t.style.transition='opacity .3s'; t.style.opacity='0'; setTimeout(()=>t.remove(),300); },ms||2000);
@@ -1688,9 +1734,9 @@
     liveErr=false; if(!offlineMode && !offlineFromCache) dbAvailable=dbReady;
     // (2026-11-28b) liveSched/liveEmp + liveGot: živé dáta nahradili kópiu; pri chybe odberu sa kópia nenechá (ako bez nej – prázdne)
     sub(scheduleRef, snap=>{
-      let raw = snap.val() || {};
+      let raw = snapDict(snap);   // (bod 4 doplnky) deň pod kľúčom "__proto__" (zo zariadenia) nezmizne – normSchedule ho dá do bad (Kontrola údajov)
       if(needsMigration(raw)){ latestRaw=raw; migrateWrite(raw); raw = migrateDays(raw); } else latestRaw=null;
-      schedule = { days: raw };
+      { const s=normSchedule(raw); schedule = { days:s.days, bad:s.bad }; }   // (bod 4) neplatné kľúče dní a zlé tvary zoznamov nič nezhodia
       scheduleLoaded=true; liveSched=true; liveGot('schedule'); renderSoon(); saveCacheSoon();
     }, err=>{ if(cachePend.has('schedule')) schedule={ days:{} }; dbAvailable=false; liveErr=true; scheduleLoaded=true; liveSched=true; liveGot('schedule'); renderSoon(); });
     sub(employeesRef, snap=>{
@@ -1752,7 +1798,7 @@
       cfgGot('periods',1); renderSoon();
     }, err=>{ cfgGot('periods'); });
     // Pravidelné „nemôžem“ zamestnancov
-    sub(recurringRef, snap=>{ recurring=snap.val()||{}; cfgGot('recurring',1); renderSoon(); }, err=>{ recurring={}; cfgGot('recurring'); });
+    sub(recurringRef, snap=>{ recurring=normRec(snapDict(snap)); cfgGot('recurring',1); renderSoon(); }, err=>{ recurring={}; cfgGot('recurring'); });   // (bod 4 doplnky) normRec – pri recFor
     // Žiadosti o výmenu smien
     sub(swapsRef, snap=>{ swaps=snap.val()||{}; swapsLoaded=true; cfgGot('swaps',1); renderSoon(); }, err=>{ swaps={}; swapsLoaded=true; cfgGot('swaps'); renderSoon(); });
     // ⚡ (2026-11-29) cenník z Objednávok (~28 kB, len na výber pri „Vzal/a som si“) až na koniec: Firebase posiela odpovede v poradí
@@ -2123,7 +2169,8 @@
   }
 
   // ---------- pomocné formáty ----------
-  const fmtTs=t=>{ if(!t) return ''; return new Date(t).toLocaleString('sk-SK',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}); };
+  // (bod 4 doplnky) čas, ktorý je objekt (zo zariadenia), sa nezobrazí – new Date(objekt) by mohol spadnúť (to isté fmtTsShort, fmtClock)
+  const fmtTs=t=>{ if(!t || typeof t==='object') return ''; return new Date(t).toLocaleString('sk-SK',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}); };
   const fmtDayNum=k=>{ if(!k) return ''; const [y,m,d]=String(k).split('-'); return `${parseInt(d,10)}. ${parseInt(m,10)}.`; };
   function fmtDay(k){ return new Date(k+'T12:00').toLocaleDateString('sk-SK',{weekday:'short',day:'numeric',month:'numeric'}); }
 
@@ -2140,7 +2187,7 @@
     historyAttached=true;
     historyQuery=historyRef.orderByChild('t').limitToLast(300);
     historyQuery.on('value', snap=>{
-      const arr=[]; snap.forEach(c=>{ const v=c.val(); if(v) arr.push({id:c.key, ...v}); });
+      const arr=[]; snap.forEach(c=>{ const v=c.val(); if(v) arr.push({...v, id:c.key}); });   // (bod 4) id = kľúč záznamu, vnútorné pole id ho neprepíše
       history=arr.sort((a,b)=>(b.t||0)-(a.t||0)); renderHistory();
     }, err=>{ historyAttached=false; history=[]; showToast('História sa nenačítala. Nastav nové pravidlá vo Firebase (súbor firebase-rules.json).', 4500); renderHistory(); });
   }
@@ -2210,7 +2257,7 @@
     const arrow=k=> statsSort.key===k ? (statsSort.dir<0?' ▼':' ▲') : '';
     const th=(k,t)=>`<th data-sort="${k}">${t}${arrow(k)}</th>`;
     $('statsTable').innerHTML=`<table class="stbl"><thead><tr>${th('name','ZAMESTNANEC')}${th('wkndDays','DNI VÍKEND')}<th>CHCE VÍKEND</th>${th('weekDays','DNI TÝŽDEŇ')}<th>CHCE TÝŽDEŇ</th>${th('days','SPOLU')}${av?th('marked','ZAKLIKOL'):''}${feat('targets')?th('target','CIEĽ'):''}</tr></thead><tbody>${
-      rows.map(r=>`<tr class="${r.days?'':'zero'}"><td>${r.rating?`<i class="rd ${r.rating}" style="margin-right:6px"></i>`:''}${esc(r.name)}</td><td>${r.wkndDays}</td><td class="sub">${r.want&&r.want.we!==null?r.want.we:'—'}</td><td>${r.weekDays}</td><td class="sub">${r.want&&r.want.wd!==null?r.want.wd:'—'}</td><td>${r.days}</td>${avCell(r)}${feat('targets')?`<td><input class="tgt" type="number" min="0" max="31" placeholder="—" data-target="${esc(r.name)}" value="${r.target===null?'':r.target}">${badge(r)}</td>`:''}</tr>`).join('')
+      rows.map(r=>`<tr class="${r.days?'':'zero'}"><td>${r.rating?`<i class="rd ${r.rating}" style="margin-right:6px"></i>`:''}${esc(r.name)}</td><td>${r.wkndDays}</td><td class="sub">${r.want&&r.want.we!==null?esc(r.want.we):'—'}</td><td>${r.weekDays}</td><td class="sub">${r.want&&r.want.wd!==null?esc(r.want.wd):'—'}</td><td>${r.days}</td>${avCell(r)}${feat('targets')?`<td><input class="tgt" type="number" min="0" max="31" placeholder="—" data-target="${esc(r.name)}" value="${r.target===null?'':esc(numArg(r.target))}">${badge(r)}</td>`:''}</tr>`).join('')
     }</tbody><tfoot><tr><td>Spolu</td><td>${tot.wkndDays}</td><td></td><td>${tot.weekDays}</td><td></td><td>${tot.days}</td>${av?'<td></td>':''}${feat('targets')?`<td>${anyT?totT:''}</td>`:''}</tr></tfoot></table>`;
     document.querySelectorAll('#statsTable [data-sort]').forEach(x=>x.onclick=()=>{
       const k=x.dataset.sort;
@@ -2303,7 +2350,7 @@
     $('shortTitle').textContent = manager ? 'CHÝBAJÚ ĽUDIA' : 'TIETO DNI POTREBUJÚ ĽUDÍ';
     $('shortChips').innerHTML=list.slice(0,10).map(({key,t})=>{
       const d=new Date(key+'T12:00');
-      return `<button class="chip short-chip" data-my="${key}"><b>${d.getDate()}. ${MONTHS[d.getMonth()]}</b><span>prihlásených ${t.signed} z ${t.min} · chýba ${t.need}${(manager&&t.want)?` · ★ chcú ${t.want}`:''}${(manager&&t.can)?` · ✓ môžu ${t.can}`:''}</span></button>`;
+      return `<button class="chip short-chip" data-my="${esc(key)}"><b>${d.getDate()}. ${MONTHS[d.getMonth()]}</b><span>prihlásených ${esc(t.signed)} z ${esc(t.min)} · chýba ${esc(t.need)}${(manager&&t.want)?` · ★ chcú ${esc(t.want)}`:''}${(manager&&t.can)?` · ✓ môžu ${esc(t.can)}`:''}</span></button>`;
     }).join('');
     document.querySelectorAll('#shortChips [data-my]').forEach(x=>x.onclick=()=>openShift(x.dataset.my));
   }
@@ -2347,8 +2394,25 @@
 
   // ---------- pravidelné „nemôžem“ ----------
   const DOW_SHORT={1:'Po',2:'Ut',3:'St',4:'Št',5:'Pi',6:'So',0:'Ne'};
-  function recFor(name){ return recurring[ratingKey(name)] || null; }
-  function recDays(r){ if(!r) return []; const a=Array.isArray(r.days)?r.days:Object.values(r.days||{}); return a.map(Number).filter(n=>n>=0&&n<=6); }
+  // (bod 4 doplnky) pri načítaní (odber aj kópia): slovník len z vlastných záznamov a v nich len vlastné polia – zariadenie vie zapísať
+  // recurring/__proto__ alebo recurring/<meno>/__proto__ (ďalšie deti pravidlá nekontrolujú) a SDK z toho spraví prototyp, z ktorého by
+  // recFor / dni / until čítali podstrčené hodnoty (pri porovnaní vyhodia chybu → prázdny kalendár); until / canUntil, ktoré nie sú text,
+  // sa vynechajú; správny záznam ostane ten istý objekt
+  function normRec(v){
+    const out=dict();
+    Object.keys(v||{}).forEach(k=>{
+      let r=v[k];
+      if(r && typeof r==='object' && !Array.isArray(r)){
+        if(Object.getPrototypeOf(r)!==Object.prototype) r={...r};
+        ['until','canUntil'].forEach(f=>{ if(r[f]!==undefined && typeof r[f]!=='string'){ r={...r}; delete r[f]; } });
+      }
+      out[k]=r;
+    });
+    return out;
+  }
+  function recFor(name){ const k=ratingKey(name); return (hasOwn(recurring,k) && recurring[k]) || null; }   // (bod 4 doplnky) len vlastný kľúč
+  // (bod 4 doplnky) objekt v zozname dní sa vynechá (Number(objekt) vie vyhodiť chybu), inak ako doteraz
+  function recDays(r){ if(!r) return []; const a=Array.isArray(r.days)?r.days:Object.values(r.days||{}); return a.filter(n=>!(n && typeof n==='object')).map(Number).filter(n=>n>=0&&n<=6); }
   function recMatches(r, key){
     const days=recDays(r);
     if(!days.length) return false;
@@ -2390,7 +2454,7 @@
   const DOW_PL={0:'nedele',1:'pondelky',2:'utorky',3:'stredy',4:'štvrtky',5:'piatky',6:'soboty'};
   const ordDays=a=>DOW_ORDER.filter(x=>a.includes(x));
   // „stále môžem“: dni v týždni, keď je človek pravidelne k dispozícii (polia can + canUntil v tom istom dokumente)
-  function canDaysOf(r){ if(!r) return []; const a=Array.isArray(r.can)?r.can:Object.values(r.can||{}); return a.map(Number).filter(n=>n>=0&&n<=6); }
+  function canDaysOf(r){ if(!r) return []; const a=Array.isArray(r.can)?r.can:Object.values(r.can||{}); return a.filter(n=>!(n && typeof n==='object')).map(Number).filter(n=>n>=0&&n<=6); }   // (bod 4 doplnky) ako recDays
   function canMatches(r, key){
     const days=canDaysOf(r);
     if(!days.length) return false;
@@ -2558,7 +2622,7 @@
     return x.day>=todayKey() && !!d.closed && !d.off && (d.employees||[]).includes(x.from);
   }
   const canTakeSub=(x,name)=>!!name && x.from!==name && !(dayObj(x.day).employees||[]).includes(name);
-  const openSubs=()=>Object.keys(swaps||{}).map(id=>({ id, ...swaps[id] })).filter(subValid);
+  const openSubs=()=>Object.keys(swaps||{}).map(id=>({ ...swaps[id], id })).filter(subValid);   // (bod 4) id = kľúč, nie vnútorné pole
   const subHideKey=()=>'cp_hidesub_'+myName;
   const hiddenSubs=()=>{ try{ const a=JSON.parse(localStorage.getItem(subHideKey())||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } };
   function hideSub(id){
@@ -2628,7 +2692,7 @@
   function renderSwaps(){
     const sec=$('swapSection'), list=$('swapList');
     if(!feat('swaps')){ sec.style.display='none'; list.innerHTML=''; return; }
-    const all=Object.keys(swaps||{}).map(id=>({id, ...swaps[id]})).filter(x=>x && x.from && x.to && x.day);
+    const all=Object.keys(swaps||{}).map(id=>({...swaps[id], id})).filter(x=>x && x.from && x.to && x.day);   // (bod 4) id = kľúč, nie vnútorné pole
     const byTs=(a,b)=>(a.ts||0)-(b.ts||0);
     const what=x=>`smena <b>${esc(fmtDay(x.day))}</b>${x.toDay?` za <b>${esc(fmtDay(x.toDay))}</b>`:' (bez protismeny)'}`;
     let html='';
@@ -2639,8 +2703,8 @@
       pruneSwaps(all);
       if(!pend.length && !wait && !opens.length){ sec.style.display='none'; list.innerHTML=''; return; }
       $('swapTitle').textContent=(pend.length||wait) ? 'VÝMENY NA SCHVÁLENIE' : 'VÝMENY SMIEN';
-      html=pend.map(x=>`<div class="swap-item"><div class="swap-text"><b>${esc(x.from)}</b> → <b>${esc(x.to)}</b>${x.sub?' (náhradník)':''}<br><span>${what(x)}</span></div><div class="swap-btns"><button class="primary small" data-swap-approve="${x.id}">Schváliť</button><button class="outline" data-swap-reject="${x.id}">Zamietnuť</button></div></div>`).join('');
-      html+=opens.map(x=>`<div class="swap-item"><div class="swap-text">🙋 <b>${esc(x.from)}</b> hľadá náhradu za smenu <b>${esc(fmtDay(x.day))}</b>${x.note?` (${esc(x.note)})`:''}<br><span>zatiaľ sa nikto neprihlásil</span></div><div class="swap-btns"><button class="outline" data-sub-msg="${x.id}">📨 Osloviť ľudí</button><button class="outline" data-sub-cancel="${x.id}">✕ Zrušiť</button></div></div>`).join('');
+      html=pend.map(x=>`<div class="swap-item"><div class="swap-text"><b>${esc(x.from)}</b> → <b>${esc(x.to)}</b>${x.sub?' (náhradník)':''}<br><span>${what(x)}</span></div><div class="swap-btns"><button class="primary small" data-swap-approve="${esc(x.id)}">Schváliť</button><button class="outline" data-swap-reject="${esc(x.id)}">Zamietnuť</button></div></div>`).join('');
+      html+=opens.map(x=>`<div class="swap-item"><div class="swap-text">🙋 <b>${esc(x.from)}</b> hľadá náhradu za smenu <b>${esc(fmtDay(x.day))}</b>${x.note?` (${esc(x.note)})`:''}<br><span>zatiaľ sa nikto neprihlásil</span></div><div class="swap-btns"><button class="outline" data-sub-msg="${esc(x.id)}">📨 Osloviť ľudí</button><button class="outline" data-sub-cancel="${esc(x.id)}">✕ Zrušiť</button></div></div>`).join('');
       if(wait) html+=`<p class="sub" style="margin:4px 0 0;">Ďalších ${wait} ${plural(wait,'žiadosť čaká','žiadosti čakajú','žiadostí čaká')} na súhlas kolegu.</p>`;
     } else if(myName){
       const recent=x=>!x.ts || (Date.now()-x.ts)<14*86400000;
@@ -2651,11 +2715,11 @@
       const done=all.filter(x=>(x.from===myName||x.to===myName) && ['approved','declined','declined_peer','cancelled'].includes(x.status) && recent(x)).sort((a,b)=>byTs(b,a)).slice(0,5);
       if(!incoming.length && !outgoing.length && !done.length && !offers.length){ sec.style.display='none'; list.innerHTML=''; return; }
       $('swapTitle').textContent='VÝMENY SMIEN';
-      html=incoming.map(x=>`<div class="swap-item"><div class="swap-text"><b>${esc(x.from)}</b> ti ponúka svoju smenu <b>${esc(fmtDay(x.day))}</b>${x.toDay?` a chce od teba smenu <b>${esc(fmtDay(x.toDay))}</b>`:''}.<br><span>Ak súhlasíš, výmenu ešte musí schváliť vedúci.</span></div><div class="swap-btns"><button class="primary small" data-swap-yes="${x.id}">Súhlasím</button><button class="outline" data-swap-no="${x.id}">Odmietnuť</button></div></div>`).join('')
-         + offers.map(x=>`<div class="swap-item"><div class="swap-text">🙋 <b>${esc(x.from)}</b> hľadá náhradu za smenu <b>${esc(fmtDay(x.day))}</b>${x.note?` (${esc(x.note)})`:''}.<br><span>Ak ju zoberieš, ešte to musí schváliť vedúci.${isCantMe(x.day)?' Pozor, na tento deň máš označené „nemôžem“.':''}</span></div><div class="swap-btns"><button class="primary small" data-sub-take="${x.id}">Beriem smenu</button><button class="outline" data-sub-hide="${x.id}">Skryť</button></div></div>`).join('')
+      html=incoming.map(x=>`<div class="swap-item"><div class="swap-text"><b>${esc(x.from)}</b> ti ponúka svoju smenu <b>${esc(fmtDay(x.day))}</b>${x.toDay?` a chce od teba smenu <b>${esc(fmtDay(x.toDay))}</b>`:''}.<br><span>Ak súhlasíš, výmenu ešte musí schváliť vedúci.</span></div><div class="swap-btns"><button class="primary small" data-swap-yes="${esc(x.id)}">Súhlasím</button><button class="outline" data-swap-no="${esc(x.id)}">Odmietnuť</button></div></div>`).join('')
+         + offers.map(x=>`<div class="swap-item"><div class="swap-text">🙋 <b>${esc(x.from)}</b> hľadá náhradu za smenu <b>${esc(fmtDay(x.day))}</b>${x.note?` (${esc(x.note)})`:''}.<br><span>Ak ju zoberieš, ešte to musí schváliť vedúci.${isCantMe(x.day)?' Pozor, na tento deň máš označené „nemôžem“.':''}</span></div><div class="swap-btns"><button class="primary small" data-sub-take="${esc(x.id)}">Beriem smenu</button><button class="outline" data-sub-hide="${esc(x.id)}">Skryť</button></div></div>`).join('')
          + outgoing.map(x=>x.status==='open'
-             ? `<div class="swap-item"><div class="swap-text">🙋 Hľadáš náhradu za smenu <b>${esc(fmtDay(x.day))}</b>${x.note?` (${esc(x.note)})`:''}<br><span>${esc(swapStatusText(x))}. Kým sa niekto neprihlási, ostávaš na smene ty.</span></div><div class="swap-btns"><button class="outline" data-sub-wa="${x.id}">💬 Poslať do skupiny</button><button class="outline" data-swap-cancel="${x.id}">Zrušiť</button></div></div>`
-             : `<div class="swap-item"><div class="swap-text">Tvoja žiadosť pre <b>${esc(x.to)}</b>: ${what(x)}<br><span>${esc(swapStatusText(x))}</span></div><div class="swap-btns"><button class="outline" data-swap-cancel="${x.id}">Zrušiť</button></div></div>`).join('')
+             ? `<div class="swap-item"><div class="swap-text">🙋 Hľadáš náhradu za smenu <b>${esc(fmtDay(x.day))}</b>${x.note?` (${esc(x.note)})`:''}<br><span>${esc(swapStatusText(x))}. Kým sa niekto neprihlási, ostávaš na smene ty.</span></div><div class="swap-btns"><button class="outline" data-sub-wa="${esc(x.id)}">💬 Poslať do skupiny</button><button class="outline" data-swap-cancel="${esc(x.id)}">Zrušiť</button></div></div>`
+             : `<div class="swap-item"><div class="swap-text">Tvoja žiadosť pre <b>${esc(x.to)}</b>: ${what(x)}<br><span>${esc(swapStatusText(x))}</span></div><div class="swap-btns"><button class="outline" data-swap-cancel="${esc(x.id)}">Zrušiť</button></div></div>`).join('')
          + done.map(x=>`<div class="swap-item" style="opacity:.75"><div class="swap-text">${x.to===SWAP_ANY ? `🙋 Hľadanie náhrady za smenu <b>${esc(fmtDay(x.day))}</b>` : `<b>${esc(x.from)}</b> → <b>${esc(x.to)}</b>: ${what(x)}`}<br><span>${esc(swapStatusText(x))}</span></div></div>`).join('');
     } else { sec.style.display='none'; list.innerHTML=''; return; }
     sec.style.display='block'; list.innerHTML=html;
@@ -2686,7 +2750,7 @@
     let opts='<option value="">— nič, len prevezme moju smenu —</option>';
     if(to){
       const days=Object.keys(schedule.days||{}).sort().filter(k=>{ const d=schedule.days[k]||{}; return k>=tk && k!==swapDate && d.closed && (d.employees||[]).includes(to) && !(d.employees||[]).includes(myName); });
-      opts+=days.map(k=>`<option value="${k}">${esc(fmtDay(k))}</option>`).join('');
+      opts+=days.map(k=>`<option value="${esc(k)}">${esc(fmtDay(k))}</option>`).join('');
     }
     $('swapDayChoice').innerHTML=opts;
   }
@@ -2881,8 +2945,8 @@
     const defN = dayLimit(selected) || dayMin(selected) || (d.employees||[]).length || 3;
     const n = sugState.n || defN;
     const r = (sugState.res && sugState.res.key===selected) ? sugState.res : null;
-    const line=q=>`<div class="sug-line"><i class="rd ${q.rating||'none'}"></i><div><b>${esc(q.name)}</b><br><span>${q.rating?RATING_LABEL[q.rating]:'bez hodnotenia'} · v mesiaci: ${q.wkndDays} ${plural(q.wkndDays,'deň','dni','dní')} cez víkend, ${q.weekDays} ${plural(q.weekDays,'deň','dni','dní')} cez týždeň${q.target!==null&&q.target!==undefined?` · cieľ ${q.target}, má ${q.days}`:''}${(q.wantRec||q.mark==='want')?' · ★ chce tento deň':''}${q.sbRec?' · 🪑 náhradník':''}${q.flexRec?' · 🎯 chce jeden z viacerých dní':''}${q.canRec?(q.canExplicit?' · ✓ môže tento deň':' · ✓ stále môže'):''}${q.cant?' · ⚠ nahlásil/a, že nemôže':''}${q.pnote?` · 📝 ${esc(q.pnote.slice(0,60))}`:''}</span></div></div>`;
-    let html=`<div class="sug"><div class="sug-head"><b>✨ Návrh zostavy</b></div><div class="manage-row"><span>Koľko ľudí:</span><input id="sugN" type="number" min="1" max="100" value="${n}"><button class="outline" id="sugBtn">Navrhnúť</button></div>`;
+    const line=q=>`<div class="sug-line"><i class="rd ${q.rating||'none'}"></i><div><b>${esc(q.name)}</b><br><span>${q.rating?RATING_LABEL[q.rating]:'bez hodnotenia'} · v mesiaci: ${q.wkndDays} ${plural(q.wkndDays,'deň','dni','dní')} cez víkend, ${q.weekDays} ${plural(q.weekDays,'deň','dni','dní')} cez týždeň${q.target!==null&&q.target!==undefined?` · cieľ ${esc(q.target)}, má ${q.days}`:''}${(q.wantRec||q.mark==='want')?' · ★ chce tento deň':''}${q.sbRec?' · 🪑 náhradník':''}${q.flexRec?' · 🎯 chce jeden z viacerých dní':''}${q.canRec?(q.canExplicit?' · ✓ môže tento deň':' · ✓ stále môže'):''}${q.cant?' · ⚠ nahlásil/a, že nemôže':''}${q.pnote?` · 📝 ${esc(q.pnote.slice(0,60))}`:''}</span></div></div>`;
+    let html=`<div class="sug"><div class="sug-head"><b>✨ Návrh zostavy</b></div><div class="manage-row"><span>Koľko ľudí:</span><input id="sugN" type="number" min="1" max="100" value="${esc(numArg(n))}"><button class="outline" id="sugBtn">Navrhnúť</button></div>`;
     if(r){
       html+=`<h5>NAVRHOVANÁ ZOSTAVA (${r.keep.length+r.add.length} z ${r.n})</h5>`+r.keep.map(line).join('');
       if(r.add.length) html+=`<h5>${r.pool?'ZAPÍSAŤ – PODĽA MÔŽEM / CHCEM':'DOPLNIŤ – NEMALI PRIHLÁSENÉ, ALE MÔŽU'}</h5>`+r.add.map(line).join('');
@@ -2927,7 +2991,7 @@
 
   // ---------- záloha a obnova ----------
   function buildBackup(){
-    const hist={}; (history||[]).forEach(h=>{ const {id, ...rest}=h; hist[id]=rest; });
+    const hist=dict(); (history||[]).forEach(h=>{ const {id, ...rest}=h; hist[id]=rest; });   // (bod 4 doplnky) kľúč "__proto__" sa nestratí
     return {
       app:'chillpoint-smeny', version:2, exportedAt:new Date().toISOString(),
       data:{
@@ -3123,7 +3187,7 @@
         : (list.length ? `Dní, kde chýbajú ľudia: ${list.length}` : 'V tomto období nechýba nikto (podľa minima).');
     } else {
       const keys=callDays.slice().sort();
-      $('callDayChips').innerHTML = keys.map(k=>`<span class="bp on" data-call-del="${k}">${esc(fmtDay(k))} ×</span>`).join('') || '<span class="sub">Zatiaľ nie je vybraný žiadny deň.</span>';
+      $('callDayChips').innerHTML = keys.map(k=>`<span class="bp on" data-call-del="${esc(k)}">${esc(fmtDay(k))} ×</span>`).join('') || '<span class="sub">Zatiaľ nie je vybraný žiadny deň.</span>';
       document.querySelectorAll('#callDayChips [data-call-del]').forEach(x=>x.onclick=()=>{ callDays=callDays.filter(k=>k!==x.dataset.callDel); renderCall(); });
       const time=String($('callTime').value||'').trim();
       if(!keys.length) hint='Pridaj aspoň jeden deň.';
@@ -3172,14 +3236,14 @@
         else if(cantNamesFor(k).includes(n)){ cls='cant'; sym='✗'; }
         else if(avMark(k,n)==='want'){ cls='want'; sym='★ chce'; }
         else if(avMark(k,n)==='can' || canMatches(rec,k)){ cls='can'; sym='môže'; }
-        return `<td class="av-cell ${cls}${past?' past':''}" data-avn="${esc(n)}" data-avd="${k}">${sym}</td>`;
+        return `<td class="av-cell ${cls}${past?' past':''}" data-avn="${esc(n)}" data-avd="${esc(k)}">${sym}</td>`;
       }).join('');
       const st=empStats(n, ym, false), tg=getTarget(n);
       const mc = tg===null ? '' : (st.days<tg ? 'av-low' : (st.days===tg ? 'av-ok' : 'av-high'));
       const rate=getRating(n);
-      return `<tr><td class="name">${rate?`<i class="rd ${rate}" style="margin-right:6px"></i>`:''}${esc(n)}</td>${cells}<td>${weekCount}</td><td class="${mc}">${st.days}${tg!==null?' / '+tg:''}</td></tr>`;
+      return `<tr><td class="name">${rate?`<i class="rd ${rate}" style="margin-right:6px"></i>`:''}${esc(n)}</td>${cells}<td>${weekCount}</td><td class="${mc}">${st.days}${tg!==null?' / '+esc(tg):''}</td></tr>`;
     }).join('');
-    const foot=days.map(k=>{ const t=dayTotals(k); return t.off ? '<td class="off">—</td>' : `<td class="${t.short?'short':''}">${t.signed}${t.min?'/'+t.min:''}</td>`; }).join('');
+    const foot=days.map(k=>{ const t=dayTotals(k); return t.off ? '<td class="off">—</td>' : `<td class="${t.short?'short':''}">${esc(t.signed)}${t.min?'/'+esc(t.min):''}</td>`; }).join('');
     $('availTable').innerHTML=`<table class="avtbl"><thead><tr><th>ZAMESTNANEC</th>${head}<th>TÝŽDEŇ</th><th>MESIAC (plán / cieľ)</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td class="name">Prihlásení / minimum</td>${foot}<td></td><td></td></tr></tfoot></table>`;
     document.querySelectorAll('#availTable [data-avn]').forEach(x=>x.onclick=()=>toggleAvail(x.dataset.avn, x.dataset.avd));
   }
@@ -3307,11 +3371,11 @@
     const list=planWarnings(keys);
     const total=list.reduce((n,x)=>n+x.warnings.length,0);
     let html=`<p class="sub" style="margin:10px 0;"><b>${total?`Varovaní: ${total} (dní: ${list.length})`:'✓ Bez varovaní'}</b> · ${fmtDayNum(keys[0])} – ${fmtDayNum(keys[keys.length-1])}</p>`;
-    html+=list.map(x=>`<div class="chk-day" data-chk="${x.key}"><b>${esc(fmtDay(x.key))}</b>${x.warnings.map(w=>`<div class="chk-w ${w.type}">⚠ ${esc(w.text)}</div>`).join('')}</div>`).join('');
+    html+=list.map(x=>`<div class="chk-day" data-chk="${esc(x.key)}"><b>${esc(fmtDay(x.key))}</b>${x.warnings.map(w=>`<div class="chk-w ${w.type}">⚠ ${esc(w.text)}</div>`).join('')}</div>`).join('');
     const under=targetInfo(keys);
     if(under.length){
       const mn=ym=>{ const n=MONTHS[parseInt(ym.slice(5,7),10)-1]; return n.charAt(0).toUpperCase()+n.slice(1); };
-      html+=`<h5 style="margin:14px 0 4px;font-size:11px;letter-spacing:.08em;color:#8f9297;">CIELE SMIEN – ĽUDIA POD CIEĽOM (INFORMATÍVNE)</h5>`+under.map(u=>`<div class="chk-w" style="color:#a9acb1;">${esc(u.name)}: ${u.count} z ${u.target} (${mn(u.ym)}), chýba ${u.target-u.count}</div>`).join('');
+      html+=`<h5 style="margin:14px 0 4px;font-size:11px;letter-spacing:.08em;color:#8f9297;">CIELE SMIEN – ĽUDIA POD CIEĽOM (INFORMATÍVNE)</h5>`+under.map(u=>`<div class="chk-w" style="color:#a9acb1;">${esc(u.name)}: ${u.count} z ${esc(u.target)} (${mn(u.ym)}), chýba ${u.target-u.count}</div>`).join('');
     }
     $('checkBody').innerHTML=html;
     document.querySelectorAll('#checkBody [data-chk]').forEach(x=>x.onclick=()=>{ $('checkModal').classList.remove('open'); openShift(x.dataset.chk); });
@@ -3471,7 +3535,7 @@
     const items=computeNews(seen);
     if(!items.length){ sec.style.display='none'; $('newsList').innerHTML=''; return; }
     sec.style.display='block';
-    $('newsList').innerHTML=items.slice(0,12).map(n=>`<div class="news-item"${n.key?` data-news="${n.key}" style="cursor:pointer;"`:''}>• ${esc(n.text)}</div>`).join('') + (items.length>12 ? `<div class="news-item">… a ďalšie (${items.length-12})</div>` : '');
+    $('newsList').innerHTML=items.slice(0,12).map(n=>`<div class="news-item"${n.key?` data-news="${esc(n.key)}" style="cursor:pointer;"`:''}>• ${esc(n.text)}</div>`).join('') + (items.length>12 ? `<div class="news-item">… a ďalšie (${items.length-12})</div>` : '');
     document.querySelectorAll('#newsList [data-news]').forEach(x=>x.onclick=()=>openShift(x.dataset.news));
   }
   function myStatsHTML(){
@@ -3544,12 +3608,12 @@
         body=emps.length ? emps.map(n=>`<span class="plan-name">${esc(n)}</span>`).join('') + (t.closed?'':' <span class="plan-pending">(nepotvrdené)</span>') : '<span class="plan-pending">Nikto nie je prihlásený</span>';
       }
       const extra=[];
-      if(!t.off && t.short) extra.push(`<div class="plan-note" style="color:#ffb347;">⚠ ${needWord(t.need)} (minimum ${t.min})</div>`);
+      if(!t.off && t.short) extra.push(`<div class="plan-note" style="color:#ffb347;">⚠ ${needWord(t.need)} (minimum ${esc(t.min)})</div>`);
       if(t.note) extra.push(`<div class="plan-note">📝 ${esc(t.note)}</div>`);
       if(feat('checklists')){ const po=ckProgress(k,'open'), pc=ckProgress(k,'close'); if(po.total||pc.total) extra.push(`<div class="plan-note">✅ Otvorenie ${po.done}/${po.total} · Zatvorenie ${pc.done}/${pc.total}</div>`); }
       if(feat('todos')){ const tl=todoList().filter(t=>todoTargetDay(t)===k); if(tl.length) extra.push(`<div class="plan-note">☑ Úlohy ${tl.filter(todoEffectiveDone).length}/${tl.length} hotové</div>`); }
       (d.reservations||[]).forEach(r=>extra.push(`<div class="plan-note">🔒 ${esc(r.title)}${r.note?' · '+esc(r.note):''}${r.staff?` · potrebných ${esc(String(r.staff))}`:''}</div>`));
-      return `<div class="today-card" data-today="${k}"><div class="today-h">${label} · ${esc(dayTitle(k))} · ${status}</div><div class="plan-names">${body}</div>${extra.join('')}</div>`;
+      return `<div class="today-card" data-today="${esc(k)}"><div class="today-h">${label} · ${esc(dayTitle(k))} · ${status}</div><div class="plan-names">${body}</div>${extra.join('')}</div>`;
     };
     $('todayCards').innerHTML=card(tk,'DNES')+card(tm,'ZAJTRA');
     const c=dashCounts();
@@ -3830,18 +3894,18 @@
     const sortedNames=names.slice().sort((a,b)=>a.localeCompare(b,'sk'));
     $('personPanels').innerHTML=personPanels.map((p,i)=>{
       const {ym,label}=personMonthInfo(p.offset);
-      return `<div class="person-panel" data-pp-id="${p.id}" style="top:${p.y}px;left:${p.x}px;z-index:${p.z};">
-        <div class="pp-head"><b>Rozpis</b><span class="btns"><button class="outline" data-pp-done="${p.id}" title="${isPersonDone(p.name)?'Označené ako hotovo – zrušiť':'Označiť ako hotovo'}" style="padding:2px 8px;${isPersonDone(p.name)?'color:#3fdc6a;border-color:#3fdc6a;':''}">${isPersonDone(p.name)?'✅':'☐'}</button><button class="outline" data-pp-close="${p.id}" style="padding:2px 10px;">✕</button></span></div>
-        <select data-pp-sel="${p.id}" style="width:100%;margin:8px 0;background:#0d0f11;color:#fff;border:1px solid #55585c;padding:6px;">${sortedNames.map(n=>`<option value="${esc(n)}"${n===p.name?' selected':''}>${isPersonDone(n)?'✅ ':''}${esc(n)}</option>`).join('')}</select>
-        <div class="rmonth" style="margin:0 0 8px;"><button class="outline" data-pp-prev="${p.id}">‹</button><b>${esc(label)}</b><button class="outline" data-pp-next="${p.id}">›</button></div>
+      return `<div class="person-panel" data-pp-id="${esc(p.id)}" style="top:${numArg(p.y)}px;left:${numArg(p.x)}px;z-index:${numArg(p.z)};">
+        <div class="pp-head"><b>Rozpis</b><span class="btns"><button class="outline" data-pp-done="${esc(p.id)}" title="${isPersonDone(p.name)?'Označené ako hotovo – zrušiť':'Označiť ako hotovo'}" style="padding:2px 8px;${isPersonDone(p.name)?'color:#3fdc6a;border-color:#3fdc6a;':''}">${isPersonDone(p.name)?'✅':'☐'}</button><button class="outline" data-pp-close="${esc(p.id)}" style="padding:2px 10px;">✕</button></span></div>
+        <select data-pp-sel="${esc(p.id)}" style="width:100%;margin:8px 0;background:#0d0f11;color:#fff;border:1px solid #55585c;padding:6px;">${sortedNames.map(n=>`<option value="${esc(n)}"${n===p.name?' selected':''}>${isPersonDone(n)?'✅ ':''}${esc(n)}</option>`).join('')}</select>
+        <div class="rmonth" style="margin:0 0 8px;"><button class="outline" data-pp-prev="${esc(p.id)}">‹</button><b>${esc(label)}</b><button class="outline" data-pp-next="${esc(p.id)}">›</button></div>
         <div class="pp-body">${personBodyHtml(p.name, ym)}</div>
         <div class="manage-row" style="margin-top:12px;flex-wrap:wrap;">
-          <button class="primary small" data-pp-copy="${p.id}" style="width:auto;padding:0 16px;">📋 Kopírovať</button>
-          <button class="outline" data-pp-wa="${p.id}">💬 WhatsApp</button>
-          <button class="outline" data-pp-ig="${p.id}">📷 Instagram</button>
-          <button class="outline" data-pp-img="${p.id}">🖼 Obrázok</button>
-          <button class="outline" data-pp-print="${p.id}">🖨 Tlačiť</button>
-          <button class="outline" data-pp-hl="${p.id}">🔎 Zvýrazniť</button>
+          <button class="primary small" data-pp-copy="${esc(p.id)}" style="width:auto;padding:0 16px;">📋 Kopírovať</button>
+          <button class="outline" data-pp-wa="${esc(p.id)}">💬 WhatsApp</button>
+          <button class="outline" data-pp-ig="${esc(p.id)}">📷 Instagram</button>
+          <button class="outline" data-pp-img="${esc(p.id)}">🖼 Obrázok</button>
+          <button class="outline" data-pp-print="${esc(p.id)}">🖨 Tlačiť</button>
+          <button class="outline" data-pp-hl="${esc(p.id)}">🔎 Zvýrazniť</button>
         </div>
       </div>`;
     }).join('');
@@ -3921,7 +3985,7 @@
     Object.keys(schedule.days||{}).sort().filter(k=>k.startsWith(ym+'-')).forEach(k=>{
       const d=schedule.days[k]||{};
       if(d.off || (d.employees||[]).includes(name)) return;
-      const own=Object.keys(d.su||{}).map(id=>({ id, ...d.su[id] })).filter(e=>e && e.n===name && (e.a==='in'||e.a==='out'));
+      const own=Object.keys(d.su||{}).map(id=>({ ...d.su[id], id })).filter(e=>e && e.n===name && (e.a==='in'||e.a==='out'));
       const hist=historyJoinEvents(k).filter(e=>e.n===name);
       const events=mergeJoinEvents(own, hist).sort((a,b)=>(a.t||0)-(b.t||0));
       if(!events.length) return;
@@ -4033,7 +4097,7 @@
     sec.style.display='block';
     $('confirmAll').style.display = list.length>1 ? '' : 'none';
     $('confirmAll').textContent = `✓ Potvrdiť všetky (${list.length})`;
-    $('confirmList').innerHTML=list.map(k=>`<div class="swap-item"><div class="swap-text">Na smene <b>${esc(fmtDay(k))}</b>. Prídeš?<br><span>Vedúci deň zavrel, potvrď, že prídeš.</span></div><div class="swap-btns"><button class="primary small" data-cf="${k}">✓ Potvrdzujem</button></div></div>`).join('');
+    $('confirmList').innerHTML=list.map(k=>`<div class="swap-item"><div class="swap-text">Na smene <b>${esc(fmtDay(k))}</b>. Prídeš?<br><span>Vedúci deň zavrel, potvrď, že prídeš.</span></div><div class="swap-btns"><button class="primary small" data-cf="${esc(k)}">✓ Potvrdzujem</button></div></div>`).join('');
     document.querySelectorAll('#confirmList [data-cf]').forEach(x=>x.onclick=()=>setConfirm(x.dataset.cf,true));
   }
   async function confirmAllMine(){ if(notLive()) return; for(const k of myPendingConfirms()) await setConfirm(k,true); }   // (2026-11-28b) jedna hláška
@@ -4048,7 +4112,7 @@
   function renderCfRemindList(){
     const list=myPendingConfirms(), tk=todayKey(), tm=(()=>{ const d=new Date(); d.setDate(d.getDate()+1); return iso(d); })();
     $('cfRemindList').innerHTML=list.map(k=>{ const soon=k===tk||k===tm;
-      return `<div class="swap-item"${soon?' style="border-color:#ff6b6b;"':''}><div class="swap-text"><b>${esc(fmtDay(k))}</b>${k===tk?' <b style="color:#ff6b6b;">· DNES</b>':(k===tm?' <b style="color:#ffb347;">· ZAJTRA</b>':'')}</div><div class="swap-btns"><button class="primary small" data-cfr="${k}">✓ Potvrdzujem</button><button class="outline" data-cfx="${k}" style="margin-left:6px">✗ Nesedí mi to</button></div></div>`; }).join('');
+      return `<div class="swap-item"${soon?' style="border-color:#ff6b6b;"':''}><div class="swap-text"><b>${esc(fmtDay(k))}</b>${k===tk?' <b style="color:#ff6b6b;">· DNES</b>':(k===tm?' <b style="color:#ffb347;">· ZAJTRA</b>':'')}</div><div class="swap-btns"><button class="primary small" data-cfr="${esc(k)}">✓ Potvrdzujem</button><button class="outline" data-cfx="${esc(k)}" style="margin-left:6px">✗ Nesedí mi to</button></div></div>`; }).join('');
     document.querySelectorAll('#cfRemindList [data-cfx]').forEach(x=>x.onclick=()=>reportMismatch(x.dataset.cfx));
     document.querySelectorAll('#cfRemindList [data-cfr]').forEach(x=>x.onclick=async()=>{ await setConfirm(x.dataset.cfr,true); if(!myPendingConfirms().length) $('cfRemindModal').classList.remove('open'); else renderCfRemindList(); });
     $('cfRemindAll').textContent = list.length>1 ? `✓ Potvrdzujem všetky (${list.length})` : '✓ Potvrdzujem';
@@ -4067,10 +4131,10 @@
   }
 
   // ---------- nástenka oznamov ----------
-  const fmtTsShort=t=>{ if(!t) return ''; const d=new Date(t); return d.toLocaleDateString('sk-SK',{day:'numeric',month:'numeric'})+' '+d.toLocaleTimeString('sk-SK',{hour:'2-digit',minute:'2-digit'}); };
+  const fmtTsShort=t=>{ if(!t || typeof t==='object') return ''; const d=new Date(t); return d.toLocaleDateString('sk-SK',{day:'numeric',month:'numeric'})+' '+d.toLocaleTimeString('sk-SK',{hour:'2-digit',minute:'2-digit'}); };
   function noticeList(includeExpired){
     const tk=todayKey();
-    return Object.keys(notices||{}).map(id=>({ id, ...notices[id] })).filter(n=>n && typeof n.text==='string')
+    return Object.keys(notices||{}).map(id=>({ ...notices[id], id })).filter(n=>n && typeof n.text==='string')
       .filter(n=>includeExpired || !n.expires || n.expires>=tk)
       .sort((a,b)=>(b.ts||0)-(a.ts||0));
   }
@@ -4140,10 +4204,14 @@
   // ---------- checklisty otvorenia a zatvorenia + záznam zo smeny ----------
   const hash36=str=>{ let h=5381; const t=String(str); for(let i=0;i<t.length;i++) h=((h<<5)+h+t.charCodeAt(i))|0; return (h>>>0).toString(36); };
   const ckItems=type=>(checkCfg[type]||[]).filter(t=>typeof t==='string' && t.trim());
-  const fmtClock=t=>{ if(!t) return ''; return new Date(t).toLocaleTimeString('sk-SK',{hour:'2-digit',minute:'2-digit'}); };
+  const fmtClock=t=>{ if(!t || typeof t==='object') return ''; return new Date(t).toLocaleTimeString('sk-SK',{hour:'2-digit',minute:'2-digit'}); };
+  // (bod 4 doplnky) záznamy checklistu len z vlastných kľúčov: zariadenie vie zapísať ck/__proto__/… alebo ck/<typ>/__proto__ a SDK z toho
+  // spraví prototyp – zdedená položka by sa rátala ako hotová a jej meno pri vypísaní vyhodí chybu (okno dňa aj „dnes“ by spadli)
+  const ckMap=(d,type)=>(hasOwn(d.ck,type) && d.ck[type]) || {};
+  const ckEntry=(m,t)=>{ const h=hash36(t); return hasOwn(m,h) ? m[h] : undefined; };
   function ckProgress(key, type){
-    const items=ckItems(type); const m=((dayObj(key).ck||{})[type])||{};
-    return { done:items.filter(t=>m[hash36(t)]).length, total:items.length };
+    const items=ckItems(type); const m=ckMap(dayObj(key),type);
+    return { done:items.filter(t=>ckEntry(m,t)).length, total:items.length };
   }
   // vedúci môže vždy, zamestnanec na ktoromkoľvek dni (aj spätne, nielen dnes) - ale iba na taký deň,
   // na ktorom bol/a naozaj na smene, a nie na deň, ktorý ešte len príde (ten sa ešte neodohral)
@@ -4196,13 +4264,13 @@
     const d=dayObj(date), can=canCheck(date);
     const sec=(type,label)=>{
       const items=ckItems(type); if(!items.length) return '';
-      const m=(d.ck||{})[type]||{}; const pr=ckProgress(date,type);
-      return `<div class="ck-sec"><b>${label}</b> <span class="sub">${pr.done}/${pr.total}</span>${items.map((t,i)=>{ const e=m[hash36(t)]; return `<label class="ckrow"><input type="checkbox" data-ck="${type}|${i}"${e?' checked':''}${can?'':' disabled'}><span>${esc(t)}${e?` <span class="ckby">${esc(e.n||'')} · ${esc(fmtClock(e.t))}</span>`:''}</span></label>`; }).join('')}</div>`;
+      const m=ckMap(d,type); const pr=ckProgress(date,type);   // (bod 4 doplnky) len vlastné kľúče (ckMap / ckEntry)
+      return `<div class="ck-sec"><b>${label}</b> <span class="sub">${pr.done}/${pr.total}</span>${items.map((t,i)=>{ const e=ckEntry(m,t); return `<label class="ckrow"><input type="checkbox" data-ck="${type}|${i}"${e?' checked':''}${can?'':' disabled'}><span>${esc(t)}${e?` <span class="ckby">${esc(e.n||'')} · ${esc(fmtClock(e.t))}</span>`:''}</span></label>`; }).join('')}</div>`;
     };
     const cfg = sec('open','Otvorenie') + sec('close','Zatvorenie');
     // záznamy druhu "taken" (vzal/a som si) v dennom okne vidí vedúci a ten, kto ich napísal - ostatným zamestnancom sa vôbec nezobrazia
     // "navyše" sa ukazuje hore v sekcii "Na tento deň" (renderDayWork), tu by bolo dvakrát
-    const logs=Object.keys(d.dl||{}).map(id=>({ id, ...d.dl[id] })).filter(e=>e && e.x && e.k!=='extra' && (manager || e.k!=='taken' || e.n===myName)).sort((a,b)=>(a.t||0)-(b.t||0));
+    const logs=Object.keys(d.dl||{}).map(id=>({ ...d.dl[id], id })).filter(e=>e && e.x && e.k!=='extra' && (manager || e.k!=='taken' || e.n===myName)).sort((a,b)=>(a.t||0)-(b.t||0));
     const logIcon=k=>k==='defect'?'🛠':(k==='extra'?'✨':(k==='taken'?'🧾':'📝'));
     const logHtml=logs.map(e=>`<div class="ck-log ${e.k==='defect'?'defect':''}">${logIcon(e.k)} <b>${esc(e.n||'')}</b> · ${esc(fmtClock(e.t))} – ${esc(e.x)}${e.r?' <em>(vyriešené)</em>':''}${manager?` <button class="cfm" data-ldone="${esc(e.id)}">${e.r?'↺ znovu otvoriť':'✓ vyriešené'}</button><button class="cfm" data-ldel="${esc(e.id)}">🗑</button>`:''}</div>`).join('');
     const form = can ? `<div class="ckform"><select id="ckKind"><option value="note">📝 Poznámka</option><option value="extra">✨ Spravil/a som navyše</option><option value="defect">🛠 Závada</option><option value="taken">🧾 Vzal/a som si niečo (vidí len vedúci)</option></select><textarea id="ckLogText" maxlength="400" placeholder="Čo sa stalo? (napr. nefunguje zbraň č. 4, čo si spravil/a navyše, alebo čo si si vzal/a)">${esc(ckDraft)}</textarea><button class="primary small" id="ckLogAdd">Pridať záznam</button></div>` : '';
@@ -4243,8 +4311,9 @@
   function renderDefects(){
     if(!manager){ $('defectList').innerHTML=''; return; }
     const list=defectList();
-    $('defectList').innerHTML = list.length ? list.map(e=>`<div class="ck-log defect"${e.r?' style="opacity:.6"':''}>🛠 <b>${esc(fmtDay(e.key))}</b> · ${esc(e.n||'')} · ${esc(fmtClock(e.t))} – ${esc(e.x)}${e.r?' <em>(vyriešené)</em>':''} <button class="cfm" data-rdone="${esc(e.key)}|${esc(e.id)}">${e.r?'↺ znovu otvoriť':'✓ vyriešené'}</button></div>`).join('') : '<p class="sub">Žiadne nahlásené závady.</p>';
-    document.querySelectorAll('#defectList [data-rdone]').forEach(x=>x.onclick=()=>{ const [k,id]=x.dataset.rdone.split('|'); resolveLog(k, id, !(((dayObj(k).dl||{})[id]||{}).r)); });
+    $('defectList').innerHTML = list.length ? list.map(e=>`<div class="ck-log defect"${e.r?' style="opacity:.6"':''}>🛠 <b>${esc(fmtDay(e.key))}</b> · ${esc(e.n||'')} · ${esc(fmtClock(e.t))} – ${esc(e.x)}${e.r?' <em>(vyriešené)</em>':''} <button class="cfm" data-rdone="${esc(e.id)}" data-day="${esc(e.key)}">${e.r?'↺ znovu otvoriť':'✓ vyriešené'}</button></div>`).join('') : '<p class="sub">Žiadne nahlásené závady.</p>';
+    // (bod 4 doplnky) deň a kľúč záznamu v samostatných atribútoch – kľúč zo zariadenia môže obsahovať aj „|“ (split by trafil iný záznam)
+    document.querySelectorAll('#defectList [data-rdone]').forEach(x=>x.onclick=()=>{ const k=x.dataset.day, id=x.dataset.rdone; resolveLog(k, id, !(((dayObj(k).dl||{})[id]||{}).r)); });
   }
   function openDefects(){ if(!manager) return; renderDefects(); $('defectModal').classList.add('open'); }
 
@@ -4342,16 +4411,17 @@
     const nt=$('mgrTakenNote'); if(nt) nt.addEventListener('input',()=>{ mgrTakenNote=nt.value; });
     takenPickerBind(box, 'mgr', renderTaken);
     const add=$('mgrTakenAdd'); if(add) add.onclick=async()=>{
-      if(await addTakenFor(takenDay.mgr, mgrTakenEmp, takenBuildText('mgr', mgrTakenNote))){ takenCarts.mgr={}; mgrTakenNote=''; if(document.activeElement) document.activeElement.blur(); renderTaken(); }
+      if(await addTakenFor(takenDay.mgr, mgrTakenEmp, takenBuildText('mgr', mgrTakenNote))){ takenCarts.mgr=dict(); mgrTakenNote=''; if(document.activeElement) document.activeElement.blur(); renderTaken(); }
     };
   }
   function renderTaken(){
     renderTakenForm();
     if(!manager){ $('takenList').innerHTML=''; return; }
     const list=takenList();
-    $('takenList').innerHTML = list.length ? list.map(e=>`<div class="ck-log"${e.r?' style="opacity:.6"':''}>🧾 <b>${esc(fmtDay(e.key))}</b> · ${esc(e.n||'')} · ${esc(fmtClock(e.t))} – ${esc(e.x)}${e.r?' <em>(vysporiadané)</em>':''} <button class="cfm" data-tdone="${esc(e.key)}|${esc(e.id)}">${e.r?'↺ znovu otvoriť':'✓ vysporiadané'}</button><button class="cfm" data-tdel="${esc(e.key)}|${esc(e.id)}">🗑</button></div>`).join('') : '<p class="sub">Zatiaľ nič.</p>';
-    document.querySelectorAll('#takenList [data-tdone]').forEach(x=>x.onclick=()=>{ const [k,id]=x.dataset.tdone.split('|'); resolveLog(k, id, !(((dayObj(k).dl||{})[id]||{}).r)).then(()=>renderTaken()); });
-    document.querySelectorAll('#takenList [data-tdel]').forEach(x=>x.onclick=()=>{ const [k,id]=x.dataset.tdel.split('|'); deleteLog(k, id).then(()=>renderTaken()); });
+    $('takenList').innerHTML = list.length ? list.map(e=>`<div class="ck-log"${e.r?' style="opacity:.6"':''}>🧾 <b>${esc(fmtDay(e.key))}</b> · ${esc(e.n||'')} · ${esc(fmtClock(e.t))} – ${esc(e.x)}${e.r?' <em>(vysporiadané)</em>':''} <button class="cfm" data-tdone="${esc(e.id)}" data-day="${esc(e.key)}">${e.r?'↺ znovu otvoriť':'✓ vysporiadané'}</button><button class="cfm" data-tdel="${esc(e.id)}" data-day="${esc(e.key)}">🗑</button></div>`).join('') : '<p class="sub">Zatiaľ nič.</p>';
+    // (bod 4 doplnky) deň a kľúč záznamu zvlášť (kľúč môže obsahovať „|“)
+    document.querySelectorAll('#takenList [data-tdone]').forEach(x=>x.onclick=()=>{ const k=x.dataset.day, id=x.dataset.tdone; resolveLog(k, id, !(((dayObj(k).dl||{})[id]||{}).r)).then(()=>renderTaken()); });
+    document.querySelectorAll('#takenList [data-tdel]').forEach(x=>x.onclick=()=>{ const k=x.dataset.day, id=x.dataset.tdel; deleteLog(k, id).then(()=>renderTaken()); });
   }
   function openTaken(){ if(!manager) return; renderTaken(); $('takenModal').classList.add('open'); }
 
@@ -4369,8 +4439,9 @@
   }
   // cenník z appky Objednávky (rovnaká Firebase, iba na čítanie) - zoradený podľa kategórie a poradia,
   // nech sa dá položka ("Bacardi" a pod.) vybrať priamo zo zoznamu a nemusí sa písať ručne.
+  // (bod 4 doplnky) menu/<id> nemá v pravidlách typ: meno / kategória / cena / poradie ako objekt sa neprevádza (String / Number by spadli)
   function menuItems(){
-    return Object.values(menu||{}).map(v=>({ name:String((v&&v.name)||'').trim(), price:Number(v&&v.price)||0, category:String((v&&v.category)||'').trim()||'Ostatné', order:Number(v&&v.order)||0 }))
+    return Object.values(menu||{}).map(v=>({ name:strV((v&&v.name)||'').trim(), price:numV(v&&v.price), category:strV((v&&v.category)||'').trim()||'Ostatné', order:numV(v&&v.order) }))
       .filter(m=>m.name).sort((a,b)=> a.category.localeCompare(b.category,'sk') || a.order-b.order || a.name.localeCompare(b.name,'sk'));
   }
   const fmtEur = n => `${n.toFixed(2).replace('.',',')} €`;
@@ -4402,7 +4473,7 @@
       const text=takenBuildText('my', myTakenDraft);
       if(!text){ showToast('Vyber položku z cenníka alebo napíš poznámku.'); return; }
       takenSaving=true;
-      try{ if(await addLog(takenDay.my,'taken',text)){ takenCarts.my={}; myTakenDraft=''; if(document.activeElement) document.activeElement.blur(); renderMyTaken(); } }
+      try{ if(await addLog(takenDay.my,'taken',text)){ takenCarts.my=dict(); myTakenDraft=''; if(document.activeElement) document.activeElement.blur(); renderMyTaken(); } }
       finally{ takenSaving=false; }
     };
     const list=myTakenList();
@@ -4424,7 +4495,7 @@
   // rebríček za aktuálny kalendárny mesiac - kto najviac pridáva "navyše" (jednoduchá motivácia, nič presné)
   function extraLeaderboard(){
     const now=new Date(); const ym=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
-    const counts={};
+    const counts=dict();   // (bod 4 doplnky) meno "__proto__" / "constructor" je obyčajný kľúč
     Object.keys(schedule.days||{}).forEach(k=>{
       if(k.slice(0,7)!==ym) return;
       const dl=(schedule.days[k]||{}).dl||{};
@@ -4450,7 +4521,7 @@
       rows.push(`<label class="switch-row" style="margin-bottom:4px;font-size:13px;"><input type="checkbox" data-dwtodo="${esc(t.id)}" ${done?'checked':''} ${can?'':'disabled'}><span>☑ ${done?'<s>':''}${esc(t.text)}${done?'</s>':''}${t.recur!=null?' <span class="ckby">🔁</span>':''}${t.assignee?` <span class="ckby">→ ${esc(t.assignee)}</span>`:''}${done&&t.doneBy?` <span class="ckby">✓ ${esc(t.doneBy)}</span>`:''}</span></label>`);
     });
     const dl=dayObj(date).dl||{};
-    const extras = feat('checklists') ? Object.keys(dl).map(id=>({ id, ...dl[id] })).filter(e=>e.k==='extra' && e.x).sort((a,b)=>(a.t||0)-(b.t||0)) : [];
+    const extras = feat('checklists') ? Object.keys(dl).map(id=>({ ...dl[id], id })).filter(e=>e.k==='extra' && e.x).sort((a,b)=>(a.t||0)-(b.t||0)) : [];
     extras.forEach(e=>rows.push(`<div class="ck-log">✨ <b>${esc(e.n||'')}</b> · ${esc(fmtClock(e.t))} – ${esc(e.x)}${manager?` <button class="cfm" data-dwxdel="${esc(e.id)}">🗑</button>`:''}</div>`));
     if(!rows.length){ box.innerHTML=''; return; }
     box.innerHTML=`<div class="section-title" style="margin-top:6px;">Na tento deň – úlohy a navyše</div>${rows.join('')}`;
@@ -4462,7 +4533,7 @@
 
   // ---------- nástenka "Chýba / Kúpiť" (zdieľaná aj s appkou Objednávky) ----------
   function boardList(){
-    return Object.keys(board||{}).map(id=>({ id, ...board[id] })).filter(b=>b && typeof b.text==='string').sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+    return Object.keys(board||{}).map(id=>({ ...board[id], id })).filter(b=>b && typeof b.text==='string').sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
   }
   function boardMissingCount(){ return boardList().filter(b=>b.type!=='buy' && !b.done).length; }
   let boardPruned=false;
@@ -4524,7 +4595,7 @@
   // ---------- to-do zoznam úloh (vedúci pridáva/priraďuje/mazáva, priradený človek si vie odškrtnúť hotové) ----------
   // úlohy s dňom idú prvé (podľa dňa), potom bez dňa (podľa poradia pridania)
   function todoList(){
-    return Object.keys(todos||{}).map(id=>({ id, ...todos[id] })).filter(t=>t && typeof t.text==='string')
+    return Object.keys(todos||{}).map(id=>({ ...todos[id], id })).filter(t=>t && typeof t.text==='string')
       .sort((a,b)=>((a.day?0:1)-(b.day?0:1)) || String(a.day||'').localeCompare(String(b.day||'')) || (a.createdAt||0)-(b.createdAt||0));
   }
   const todoHasDay=t=>!!t.day && (t.recur===undefined || t.recur===null);
@@ -4698,11 +4769,11 @@
         const undo = e.cur && todoCanToggle(e.todo) ? ` <button class="cfm" data-tundo="${esc(e.id)}">↺ nehotové</button>` : '';
         return `<div class="ck-log">☑ <b>${esc(fmtDay(e.key))}</b>${e.n?` · ${esc(e.n)}`:''} · ${esc(fmtClock(e.t))} – úloha: ${esc(e.x)}${undo}</div>`;
       }
-      const del = manager ? ` <button class="cfm" data-xdel="${esc(e.key)}|${esc(e.id)}">🗑</button>` : '';
+      const del = manager ? ` <button class="cfm" data-xdel="${esc(e.id)}" data-day="${esc(e.key)}">🗑</button>` : '';
       return `<div class="ck-log">✨ <b>${esc(fmtDay(e.key))}</b> · ${esc(e.n)} · ${esc(fmtClock(e.t))} – ${esc(e.x)}${del}</div>`;
     }).join('') : '<p class="sub" style="margin:0;font-size:12px;">Zatiaľ nič.</p>');
     document.querySelectorAll('#doneFeed [data-tundo]').forEach(x=>x.onclick=()=>setTodoDone(x.dataset.tundo, false));
-    document.querySelectorAll('#doneFeed [data-xdel]').forEach(x=>x.onclick=()=>{ const [k,id]=x.dataset.xdel.split('|'); deleteLog(k, id); });
+    document.querySelectorAll('#doneFeed [data-xdel]').forEach(x=>x.onclick=()=>{ const k=x.dataset.day, id=x.dataset.xdel; deleteLog(k, id); });   // (bod 4 doplnky) deň a kľúč zvlášť
   }
   function renderTodo(){
     $('todoSection').style.display = feat('todos') ? '' : 'none';
@@ -4793,7 +4864,7 @@
     periods:v=>{ periods=(Array.isArray(v)?v:Object.values(v||{})).filter(x=>x && x.from && x.to); },
     features:v=>{ featCfg=v; },
     checklists:v=>{ const arr=x=>(Array.isArray(x)?x:Object.values(x||{})).filter(t=>typeof t==='string' && t.trim()); checkCfg={ open:arr(v.open), close:arr(v.close) }; },
-    recurring:v=>{ recurring=v; }, swaps:v=>{ swaps=v; }, flex:v=>{ flex=v; }, notices:v=>{ notices=v; }, noticeAcks:v=>{ noticeAcks=v; },
+    recurring:v=>{ recurring=normRec(v); }, swaps:v=>{ swaps=v; }, flex:v=>{ flex=v; }, notices:v=>{ notices=v; }, noticeAcks:v=>{ noticeAcks=v; },
     weekwant:v=>{ weekWant=v; }, todos:v=>{ todos=v; }
   };
   // (2026-11-29, kontrola) aj čakajúce uloženie (saveCacheSoon) sa zruší – inak by zmazanú kópiu o chvíľu uložilo znova
@@ -4815,7 +4886,10 @@
   // do pamäte sa nedávajú kódy zamestnancov, iba mená
   // (2026-11-28b) z kópie len to, čo ešte neprišlo živé (aj nastavenia v:2); zápisy sa zablokujú, kým to všetko nenahradia živé dáta (liveGot)
   function applyCache(c){
-    if(!liveSched){ const raw=c.days; schedule={ days: needsMigration(raw) ? migrateDays(raw) : raw }; cachePend.add('schedule'); }
+    // (bod 4) aj kópia sa znormalizuje; deň v zlom tvare (employees/na/reservations) = pokazená kópia → na konci výnimka a volajúci
+    // ju zahodí (bootFailed) presne ako doteraz, keď sa nedala vykresliť (stav z kópie je už nastavený, zápisy blokované do živých)
+    let broken=false;
+    if(!liveSched){ const raw=c.days; const s=normSchedule(needsMigration(raw) ? migrateDays(raw) : raw); broken=s.fixed>0; schedule={ days:s.days, bad:s.bad }; cachePend.add('schedule'); }
     if(!liveEmp){ employees={ list:c.names.filter(n=>typeof n==='string').map(name=>({ name, code:'' })) }; cachePend.add('employees'); }
     const g=(c.v===2 && c.cfg && typeof c.cfg==='object') ? c.cfg : {};
     Object.keys(CFG_SET).forEach(k=>{
@@ -4826,13 +4900,14 @@
     if(!cachePend.size) return false;
     scheduleLoaded=true; employeesLoaded=true; offlineFromCache=true; cacheTime=c.t||0; dbAvailable=false;
     clearTimeout(cacheSlowT); cacheSlow=false; armCacheSlow();
+    if(broken) throw new Error('pokazená kópia rozvrhu');
     return true;
   }
   // tichý text, ak živé dáta meškajú (1,2 s); (2026-11-29) a prekresliť, čo z nich už prišlo (renderSoon ich dovtedy vynechával – rsSkip)
   function armCacheSlow(){ clearTimeout(cacheSlowT); cacheSlowT=setTimeout(()=>{ if(offlineFromCache){ cacheSlow=true; renderOfflineBanner(); if(rsSkip) renderSoon(); } }, 1200); }
   function loadFromCache(){
     const c=readCache(); if(!c) return false;
-    return applyCache(c);
+    try{ return applyCache(c); }catch(e){ return true; }   // (bod 4) bez internetu sa pokazená kópia ukáže už opravená (predtým spadlo kreslenie); zahodí ju ďalší štart
   }
   // ⚡ (2026-11-28b) okamžité zobrazenie pri otvorení: volá ho onAuthStateChanged (prihlásený účet → rola je známa naisto) až po startData(),
   // keď sú odbery odoslané. Len raz, len kým neprišli živé dáta a len kópia do ~7 dní. Kreslí sa v ďalšej úlohe (setTimeout 0), aby
@@ -4973,7 +5048,7 @@
   // ---------- kontrola údajov ----------
   function valueAtPath(path){
     const seg=path.split('/'); let o;
-    if(seg[0]==='schedule' && seg[1]==='days'){ o=schedule.days; seg.splice(0,2); }
+    if(seg[0]==='schedule' && seg[1]==='days'){ o=Object.assign(dict(), schedule.bad||{}, schedule.days||{}); seg.splice(0,2); }   // (bod 4 doplnky) dict – aj deň "__proto__"   // (bod 4) aj neplatné dni (bokom v bad), aby sa dalo vrátiť ich zmazanie
     else { const roots={ ratings, targets, privateNotes:pnotes, recurring, swaps }; o=roots[seg[0]]; seg.shift(); }
     for(const k of seg){ if(o==null) return null; o=o[k]; }
     return o===undefined ? null : cloneJ(o);
@@ -4983,7 +5058,7 @@
     const ex=(arr,n)=>arr.slice(0,n).join(', ')+(arr.length>n?` … (+${arr.length-n})`:'');
     const validKey=k=>/^\d{4}-\d{2}-\d{2}$/.test(k);
     // 1) neplatné dni
-    const bad=Object.keys(days).filter(k=>!validKey(k));
+    const bad=Object.keys(schedule.bad||{}).concat(Object.keys(days).filter(k=>!validKey(k)));   // (bod 4) neplatné dni sú pri načítaní bokom v schedule.bad
     if(bad.length) out.push({ id:'badkeys', title:'Neplatné dni v kalendári', count:bad.length, detail:ex(bad,5), fixLabel:'Odstrániť', destructive:true, patch:Object.fromEntries(bad.map(k=>[`schedule/days/${k}`,null])) });
     // 2) neznáme a duplicitné mená v nadchádzajúcich dňoch (od dnes)
     const patch2={}, unknown=new Set(), dayKeys=[]; let cnt2=0;
@@ -5013,7 +5088,7 @@
     Object.keys(weekWant||{}).forEach(k=>{ const n=nameFromKey(k); if(!names.has(n)){ orphan.add(n); patch5[`weekwant/${k}`]=null; } });
     if(Object.keys(patch5).length) out.push({ id:'orphandata', title:'Hodnotenia, ciele, poznámky alebo pravidlá zamestnancov, ktorí už nie sú v zozname', count:Object.keys(patch5).length, detail:ex(Array.from(orphan),6), fixLabel:'Odstrániť', destructive:true, patch:patch5 });
     // 6) výmeny s neznámymi ľuďmi
-    const badFlex=Object.keys(flex||{}).filter(id=>{ const x=flex[id]; return !x || !names.has(x.from) || !Array.isArray(x.days) || !x.days.length; });
+    const badFlex=Object.keys(flex||{}).filter(id=>{ const x=flex[id]; return !x || !names.has(x.from) || !flexDays(x).length; });   // (bod 4 doplnky) aj bez jediného platného dňa
     if(badFlex.length) out.push({ id:'badflex', title:'Žiadosti „chcem jeden z týchto dní“ od neznámych zamestnancov', count:badFlex.length, detail:`${badFlex.length} ${plural(badFlex.length,'žiadosť','žiadosti','žiadostí')}`, fixLabel:'Odstrániť', destructive:true, patch:Object.fromEntries(badFlex.map(id=>[`flex/${id}`,null])) });
     const badSwaps=Object.keys(swaps||{}).filter(id=>{ const x=swaps[id]; return x && (!names.has(x.from) || (x.to && x.to!==SWAP_ANY && !names.has(x.to))); });
     if(badSwaps.length) out.push({ id:'badswaps', title:'Výmeny smien s neznámymi zamestnancami', count:badSwaps.length, detail:`${badSwaps.length} ${plural(badSwaps.length,'žiadosť','žiadosti','žiadostí')}`, fixLabel:'Odstrániť', destructive:true, patch:Object.fromEntries(badSwaps.map(id=>[`swaps/${id}`,null])) });
@@ -5104,10 +5179,10 @@
   }
   function dayJoinInfo(key){
     const d=dayObj(key), su=d.su||{};
-    const own=Object.keys(su).map(id=>({ id, ...su[id] })).filter(e=>e && e.n && (e.a==='in'||e.a==='out'));
+    const own=Object.keys(su).map(id=>({ ...su[id], id })).filter(e=>e && e.n && (e.a==='in'||e.a==='out'));
     const events=mergeJoinEvents(own, historyJoinEvents(key)).sort((x,y)=>(x.t||0)-(y.t||0));
     const now=new Set(d.employees||[]), roster=new Set((employees.list||[]).map(e=>e.name));
-    const byName={}; events.forEach(e=>{ (byName[e.n]=byName[e.n]||[]).push(e); });
+    const byName=dict(); events.forEach(e=>{ (byName[e.n]=byName[e.n]||[]).push(e); });   // (bod 4 doplnky) dict: meno "__proto__" / "constructor" by tu spadlo
     const removed=[];
     Object.keys(byName).forEach(n=>{
       if(now.has(n) || !roster.has(n)) return;           // kto je na smene alebo už nie je v zozname (napr. premenovaný), sa nezobrazuje
@@ -5136,7 +5211,7 @@
   // days/<deň>/sb/<kľúč mena> = { n:meno, t:čas }
   function sbNames(key){
     const sb=dayObj(key).sb||{};
-    return Object.keys(sb).map(k=>({ name:(sb[k] && sb[k].n) || nameFromKey(k), t:(sb[k] && sb[k].t) || 0 })).filter(x=>x.name);
+    return Object.keys(sb).map(k=>({ key:k, name:(sb[k] && sb[k].n) || nameFromKey(k), t:(sb[k] && sb[k].t) || 0 })).filter(x=>x.name);   // (bod 4 doplnky) key = skutočný kľúč záznamu (na zmazanie)
   }
   function sbInfo(key){
     if(!feat('standby')) return [];
@@ -5146,7 +5221,8 @@
   }
   const isMySb=key=>!!myName && sbInfo(key).some(x=>x.name===myName);
   // samotný záznam (nezávisle od toho, či už som zapísaný na smene)
-  const hasSbEntry=(key,name)=>!!((dayObj(key).sb||{})[ratingKey(name)]);
+  // (bod 4 doplnky) len vlastný kľúč (zdedený záznam spod sb/__proto__ v SDK sa neráta)
+  const hasSbEntry=(key,name)=>{ const sb=dayObj(key).sb, k=ratingKey(name); return hasOwn(sb,k) && !!sb[k]; };
   // môže sa prihlásiť ako náhradník: zavretý deň, alebo otvorený deň, ktorý je plný
   function sbAllowed(key){
     if(!feat('standby') || !myName) return false;
@@ -5177,16 +5253,17 @@
     if(r.ok) logEvent(key, on ? `${myName} sa odhlásil/a z náhradníkov` : `${myName} sa prihlásil/a ako náhradník`, myName);
     return r.ok;
   }
-  async function removeStandby(key, name){
+  // (bod 4 doplnky) sbKey = skutočný kľúč záznamu zo zoznamu (zariadenie vie zapísať záznam pod iný kľúč, ako je ratingKey(meno) – inak by ✕ nič nezmazal)
+  async function removeStandby(key, name, sbKey){
     if(notLive()) return false;   // (2026-11-28b, G3)
     if(!manager||!dbAvailable) return false;
-    try{ await scheduleRef.child(key).child('sb').child(ratingKey(name)).remove(); return true; }
+    try{ await scheduleRef.child(key).child('sb').child(sbKey || ratingKey(name)).remove(); return true; }
     catch(e){ showToast('Nepodarilo sa uložiť.'); return false; }
   }
   // pri pridaní na smenu (hromadný zápis) sa človek zo zoznamu náhradníkov odstráni
   function sbClearPatch(patch, base, key, before, after){
     const sb=dayObj(key).sb||{};
-    after.filter(n=>!before.includes(n)).forEach(n=>{ const k=ratingKey(n); if(sb[k]) patch[`${base}/sb/${k}`]=null; });
+    after.filter(n=>!before.includes(n)).forEach(n=>{ const k=ratingKey(n); if(hasOwn(sb,k) && sb[k]) patch[`${base}/sb/${k}`]=null; });   // (bod 4 doplnky) len vlastný kľúč
   }
   const mySbDays=()=>{ if(!myName||!feat('standby')) return []; const tk=todayKey(); return Object.keys(schedule.days||{}).sort().filter(k=>k>=tk && isMySb(k)); };
 
@@ -5197,7 +5274,10 @@
   function flexSignedCount(x){ return (x.days||[]).filter(k=>(dayObj(k).employees||[]).includes(x.from)).length; }
   const flexFulfilled=x=>flexSignedCount(x)>=(x.want||1);
   const flexExpired=x=>!(x.days||[]).some(k=>k>=todayKey());
-  const allFlex=()=>Object.keys(flex||{}).map(id=>({ id, ...flex[id] })).filter(x=>x && Array.isArray(x.days) && x.days.length && x.from);
+  // (bod 4 doplnky) prvky days nemajú v pravidlách typ (objekt by pri porovnaní / prevode spadol) – berú sa len skutočné dátumy;
+  // žiadosť bez platného dňa sa nezobrazí v zoznamoch, ale ukáže ju Kontrola údajov (badflex) a dá sa tam zmazať
+  const flexDays=x=>(x && Array.isArray(x.days)) ? strArr(x.days).filter(validDayKey) : [];
+  const allFlex=()=>Object.keys(flex||{}).map(id=>({ ...flex[id], id })).filter(x=>x && Array.isArray(x.days) && x.days.length && x.from).map(x=>({ ...x, days:flexDays(x) })).filter(x=>x.days.length);
   const openFlex=()=>allFlex().filter(x=>!flexFulfilled(x) && !flexExpired(x));
   // dni, kde niekto flexibilne chce jeden z výberu (a ešte to nemá splnené) – pre nápovedu vo formulári pridania zamestnanca a v návrhu zostavy
   function flexInfo(key){ if(!feat('flexwant')) return []; return openFlex().filter(x=>x.days.includes(key)).map(x=>({ name:x.from, want:x.want, of:x.days.length })); }
@@ -5233,14 +5313,14 @@
       const all=openFlex().sort((a,b)=>(a.ts||0)-(b.ts||0));
       if(!all.length){ sec.style.display='none'; list.innerHTML=''; return; }
       sec.style.display='block'; $('flexTitle').textContent='CHCÚ JEDEN Z TÝCHTO DNÍ';
-      list.innerHTML=all.map(x=>`<div class="swap-item"><div class="swap-text">🎯 <b>${esc(x.from)}</b> chce ${x.want} z ${x.days.length} dní: ${esc(days(x))}${flexSignedCount(x)?` <span class="sub">(zatiaľ má ${flexSignedCount(x)})</span>`:''}</div><div class="swap-btns"><button class="outline" data-flex-del="${esc(x.id)}">✕ Zmazať</button></div></div>`).join('');
+      list.innerHTML=all.map(x=>`<div class="swap-item"><div class="swap-text">🎯 <b>${esc(x.from)}</b> chce ${esc(x.want)} z ${x.days.length} dní: ${esc(days(x))}${flexSignedCount(x)?` <span class="sub">(zatiaľ má ${flexSignedCount(x)})</span>`:''}</div><div class="swap-btns"><button class="outline" data-flex-del="${esc(x.id)}">✕ Zmazať</button></div></div>`).join('');
       document.querySelectorAll('[data-flex-del]').forEach(x=>x.onclick=()=>cancelFlex(x.dataset.flexDel));
       return;
     }
     const mine=allFlex().filter(x=>x.from===myName && !flexExpired(x)).sort((a,b)=>(b.ts||0)-(a.ts||0));
     if(!mine.length){ sec.style.display='none'; list.innerHTML=''; return; }
     sec.style.display='block'; $('flexTitle').textContent='CHCEM JEDEN Z TÝCHTO DNÍ';
-    list.innerHTML=mine.map(x=>`<div class="swap-item"><div class="swap-text">🎯 Chceš ${x.want} z ${x.days.length} dní: ${esc(days(x))}<br><span>${flexFulfilled(x)?'Splnené ✓':`Zatiaľ máš ${flexSignedCount(x)} z ${x.want}.`}</span></div><div class="swap-btns"><button class="outline" data-flex-del="${esc(x.id)}">Zrušiť</button></div></div>`).join('');
+    list.innerHTML=mine.map(x=>`<div class="swap-item"><div class="swap-text">🎯 Chceš ${esc(x.want)} z ${x.days.length} dní: ${esc(days(x))}<br><span>${flexFulfilled(x)?'Splnené ✓':`Zatiaľ máš ${flexSignedCount(x)} z ${esc(x.want)}.`}</span></div><div class="swap-btns"><button class="outline" data-flex-del="${esc(x.id)}">Zrušiť</button></div></div>`).join('');
     document.querySelectorAll('[data-flex-del]').forEach(x=>x.onclick=()=>cancelFlex(x.dataset.flexDel));
   }
   function askFlexWant(){
@@ -5566,7 +5646,7 @@
     $('chips').innerHTML=shown.length? shown.map(({date,d})=>{
       const dt=new Date(date+'T12:00');
       const note=(d.note||'').trim();
-      return `<button class="chip" data-my="${date}"${date<tk?' style="opacity:.6"':''}><b>${dt.toLocaleDateString('sk-SK',{day:'numeric',month:'short'})}</b><span style="color:${d.closed?'var(--green)':'var(--yellow)'}">${d.closed?'✓ potvrdené':'čaká na potvrdenie'}</span>${(d.closed && date>=tk && feat('confirm'))?`<span style="color:${cfNames(date).includes(myName)?'var(--green)':'var(--yellow)'}">${cfNames(date).includes(myName)?'✓ účasť potvrdená':'⏳ potvrď účasť'}</span>`:''}${Object.values(swaps||{}).some(x=>x && x.from===myName && x.day===date && x.status==='open')?'<span style="color:var(--yellow)">🙋 hľadáš náhradu</span>':''}${note?`<span>📝 ${esc(note.length>28?note.slice(0,28)+'…':note)}</span>`:''}</button>`;
+      return `<button class="chip" data-my="${esc(date)}"${date<tk?' style="opacity:.6"':''}><b>${esc(dt.toLocaleDateString('sk-SK',{day:'numeric',month:'short'}))}</b><span style="color:${d.closed?'var(--green)':'var(--yellow)'}">${d.closed?'✓ potvrdené':'čaká na potvrdenie'}</span>${(d.closed && date>=tk && feat('confirm'))?`<span style="color:${cfNames(date).includes(myName)?'var(--green)':'var(--yellow)'}">${cfNames(date).includes(myName)?'✓ účasť potvrdená':'⏳ potvrď účasť'}</span>`:''}${Object.values(swaps||{}).some(x=>x && x.from===myName && x.day===date && x.status==='open')?'<span style="color:var(--yellow)">🙋 hľadáš náhradu</span>':''}${note?`<span>📝 ${esc(note.length>28?note.slice(0,28)+'…':note)}</span>`:''}</button>`;
     }).join('') : `<span class="sub">${all.length?'Zatiaľ nemáš žiadnu nadchádzajúcu smenu.':'Zatiaľ nemáš žiadnu smenu.'}</span>`;
     document.querySelectorAll('[data-my]').forEach(x=>x.onclick=()=>openShift(x.dataset.my));
   }
@@ -5580,7 +5660,7 @@
     $('criticalSection').style.display='block';
     $('critChips').innerHTML=crit.slice(0,10).map(c=>{
       const d=new Date(c.key+'T12:00');
-      return `<div class="chip crit-chip"><div class="crit-open" data-my="${c.key}"><b>${d.getDate()}. ${MONTHS[d.getMonth()]}</b><span>prihlásených ${c.signed} · treba zavrieť</span>${ratingDots((dayObj(c.key).employees||[]))}</div><button class="primary small" data-crit-close="${c.key}" style="margin-top:8px;">Zavrieť</button></div>`;
+      return `<div class="chip crit-chip"><div class="crit-open" data-my="${esc(c.key)}"><b>${d.getDate()}. ${MONTHS[d.getMonth()]}</b><span>prihlásených ${esc(c.signed)} · treba zavrieť</span>${ratingDots((dayObj(c.key).employees||[]))}</div><button class="primary small" data-crit-close="${esc(c.key)}" style="margin-top:8px;">Zavrieť</button></div>`;
     }).join('');
     document.querySelectorAll('#critChips [data-my]').forEach(x=>x.onclick=()=>openShift(x.dataset.my));
     document.querySelectorAll('[data-crit-close]').forEach(x=>x.onclick=()=>setDayClosed(x.dataset.critClose,true));
@@ -5704,20 +5784,20 @@
         inner='<small class="closed">uplynulé</small>';
       } else {
         inner = t.off ? '<strong>Bez prevádzky</strong>' : (t.closed ? '<strong>Zavreté</strong>' : (t.full ? '<strong>Plné</strong>' : '<strong>Otvorené</strong>'));
-        if(!t.off && (t.signed>0 || t.limit>0)) inner += `<span class="cnt">👤 ${t.signed}${t.limit?'/'+t.limit:''}</span>`;
+        if(!t.off && (t.signed>0 || t.limit>0)) inner += `<span class="cnt">👤 ${esc(t.signed)}${t.limit?'/'+esc(t.limit):''}</span>`;
         if(!t.off) inner += ratingDots(d.employees);
-        if(t.short) inner += `<span class="need">⚠ chýba ${t.need}</span>`;
-        if(!t.off && manager && t.na>0) inner += `<span class="na">✗ ${t.na}</span>`;
-        if(!t.off && manager && t.can>0) inner += `<span class="can">✓ ${t.can}</span>`;
-        if(!t.off && manager && t.want>0) inner += `<span class="wt">★ ${t.want}</span>`;
-        if(!t.off && manager && t.cfTotal>0) inner += `<span class="cf">✓ ${t.cfDone}/${t.cfTotal}</span>`;
-        if(!t.off && manager && t.sb>0) inner += `<span class="sbc">🪑 ${t.sb}</span>`;
+        if(t.short) inner += `<span class="need">⚠ chýba ${esc(t.need)}</span>`;
+        if(!t.off && manager && t.na>0) inner += `<span class="na">✗ ${esc(t.na)}</span>`;
+        if(!t.off && manager && t.can>0) inner += `<span class="can">✓ ${esc(t.can)}</span>`;
+        if(!t.off && manager && t.want>0) inner += `<span class="wt">★ ${esc(t.want)}</span>`;
+        if(!t.off && manager && t.cfTotal>0) inner += `<span class="cf">✓ ${esc(t.cfDone)}/${esc(t.cfTotal)}</span>`;
+        if(!t.off && manager && t.sb>0) inner += `<span class="sbc">🪑 ${esc(t.sb)}</span>`;
         if(!t.off && isCant) inner += `<span class="na">✗ nemôžem</span>`;
         if(!t.off && myAv) inner += `<span class="${myAv==='want'?'wt':'can'}">${myAv==='want'?'★ chcem':'✓ môžem'}</span>`;
         const line = t.note || (t.hasRes ? ((d.reservations||[])[0]||{}).title : '');
         if(line) inner += `<small>${esc(line)}</small>`;
       }
-      cells += `<button class="${cls}" data-date="${key}"><span class="num">${day}${t.hasRes?' 🔒':''}${t.note?' 📝':''}${multiSel.has(key)?' ☑':''}</span>${inner}</button>`;
+      cells += `<button class="${cls}" data-date="${esc(key)}"><span class="num">${day}${t.hasRes?' 🔒':''}${t.note?' 📝':''}${multiSel.has(key)?' ☑':''}</span>${inner}</button>`;
     }
     return `<section class="month"><h3>${MONTHS[m]} ${y}</h3><div class="week">${DAYS.map(d=>`<span>${d}</span>`).join('')}</div><div class="grid">${cells}</div></section>`;
   }
@@ -5757,18 +5837,18 @@
       const we=(dt.getDay()===0||dt.getDay()===6);
       const status=t.off?'Bez prevádzky':(t.closed?'Zavreté':(t.full?'Plné':'Otvorené'));
       const parts=[];
-      if(!t.off && (t.signed>0||t.limit>0)) parts.push(`👤 ${t.signed}${t.limit?'/'+t.limit:''}`);
-      if(t.short) parts.push(`⚠ chýba ${t.need}`);
-      if(manager && t.na>0) parts.push(`✗ ${t.na} nemôže`);
-      if(!t.off && manager && t.can>0) parts.push(`✓ ${t.can} môže`);
-      if(!t.off && manager && t.want>0) parts.push(`★ ${t.want} chce`);
-      if(!t.off && manager && t.cfTotal>0) parts.push(`✓ ${t.cfDone}/${t.cfTotal} potvrdilo`);
-      if(!t.off && manager && t.sb>0) parts.push(`🪑 ${t.sb} ${plural(t.sb,'náhradník','náhradníci','náhradníkov')}`);
+      if(!t.off && (t.signed>0||t.limit>0)) parts.push(`👤 ${esc(t.signed)}${t.limit?'/'+esc(t.limit):''}`);
+      if(t.short) parts.push(`⚠ chýba ${esc(t.need)}`);
+      if(manager && t.na>0) parts.push(`✗ ${esc(t.na)} nemôže`);
+      if(!t.off && manager && t.can>0) parts.push(`✓ ${esc(t.can)} môže`);
+      if(!t.off && manager && t.want>0) parts.push(`★ ${esc(t.want)} chce`);
+      if(!t.off && manager && t.cfTotal>0) parts.push(`✓ ${esc(t.cfDone)}/${esc(t.cfTotal)} potvrdilo`);
+      if(!t.off && manager && t.sb>0) parts.push(`🪑 ${esc(t.sb)} ${plural(t.sb,'náhradník','náhradníci','náhradníkov')}`);
       if(t.note) parts.push(`📝 ${esc(t.note)}`);
       if(t.hasRes) parts.push(`🔒 ${esc(((d.reservations||[])[0]||{}).title||'rezervácia')}`);
       const mark = multiSel.has(key) ? '☑ vybraté' : (isMine ? '✓ Ty' : (isCant ? '✗ Nemôžem' : (myAv==='want' ? '★ Chcem' : (myAv==='can' ? '✓ Môžem' : ''))));
       const cls='lrow'+(key===tKey?' today':'')+(t.closed?' closed':'')+(t.off?' off':'')+(t.full?' limfull':'')+(t.short?' short':'')+(isCant?' cant':'')+(myAv==='want'?' wantme':'')+(isMine?' me':'')+(past?' past':'')+(we?' we':'')+multiClass(key)+hlClass(d);
-      rows+=`<button class="${cls}" data-date="${key}"><span class="ldate"><b>${day}</b><small>${dt.toLocaleDateString('sk-SK',{weekday:'short'})}</small></span><span class="lmain"><strong>${status}</strong>${parts.length?`<span class="lsub">${parts.join(' · ')}</span>`:''}${listNames(d,t)}</span>${mark?`<span class="lmark">${mark}</span>`:''}</button>`;
+      rows+=`<button class="${cls}" data-date="${esc(key)}"><span class="ldate"><b>${day}</b><small>${dt.toLocaleDateString('sk-SK',{weekday:'short'})}</small></span><span class="lmain"><strong>${status}</strong>${parts.length?`<span class="lsub">${parts.join(' · ')}</span>`:''}${listNames(d,t)}</span>${mark?`<span class="lmark">${mark}</span>`:''}</button>`;
     }
     if(!rows) rows='<p class="sub">V tomto mesiaci už nie sú žiadne dni.</p>';
     return `<section class="month"><h3>${MONTHS[m]} ${y}</h3><div class="lrows">${rows}</div></section>`;
@@ -5860,7 +5940,7 @@
     const resArr=d.reservations||[];
     $('resPublic').hidden = !resArr.length;
     $('resList').innerHTML = resArr.map(r=>`
-      <div class="res-item"><div><b>🔒 ${esc(r.title)}</b>${(r.note||r.staff)?`<span>${esc(r.note||'')}${r.staff?`${r.note?' · ':''}potrebných ${r.staff} ${plural(r.staff,'človek','ľudia','ľudí')}`:''}</span>`:''}</div>${manager?`<button data-res-remove="${r.id}">×</button>`:''}</div>
+      <div class="res-item"><div><b>🔒 ${esc(r.title)}</b>${(r.note||r.staff)?`<span>${esc(r.note||'')}${r.staff?`${r.note?' · ':''}potrebných ${esc(r.staff)} ${plural(r.staff,'človek','ľudia','ľudí')}`:''}</span>`:''}</div>${manager?`<button data-res-remove="${esc(r.id)}">×</button>`:''}</div>
     `).join('');
     document.querySelectorAll('[data-res-remove]').forEach(x=>x.onclick=()=>removeReservation(selected,x.dataset.resRemove).then(()=>openShift(selected)));
     { const need=resStaff(date); $('resNeed').hidden=!need; $('resNeed').textContent = need ? `🔒 Rezervácia v tento deň vyžaduje aspoň ${need} ${need===1?'človeka':'ľudí'}.` : ''; }
@@ -5883,7 +5963,7 @@
     const sbMine=feat('standby') && !!myName && !manager && !past && !isOff && isMySb(date);
     const sbCan=feat('standby') && !!myName && !manager && !past && !isOff && !already && sbAllowed(date);
     const standbyHtml=(sbMine||sbCan) ? `<div class="segbox"><div class="seglabel">NÁHRADNÍK</div><button class="seg${sbMine?' on':''}" id="standbyBtn" style="width:100%">${sbMine?'🪑 Si náhradník – odhlásiť':'🪑 Prihlásiť sa ako náhradník'}</button><p class="sub" style="margin:6px 0 0;font-size:12px;">${sbMine?'Vedúci vidí, že môžeš zaskočiť, keby sa niekto odhlásil.':`Deň je ${closed?'zavretý':'plný'}. Ako náhradník sa nezapočítaš do smeny, ale vedúci uvidí, že môžeš zaskočiť, keby sa niekto odhlásil.`}</p></div>` : '';
-    const myReqs=(myName && !manager) ? Object.keys(swaps||{}).map(id=>({ id, ...swaps[id] })).filter(x=>x && x.from===myName && x.day===date && ['open','pending_peer','pending_manager'].includes(x.status)) : [];
+    const myReqs=(myName && !manager) ? Object.keys(swaps||{}).map(id=>({ ...swaps[id], id })).filter(x=>x && x.from===myName && x.day===date && ['open','pending_peer','pending_manager'].includes(x.status)) : [];
     const subReq=myReqs.find(x=>x.status==='open')||null, subBusy=myReqs.length>0;
     const memberHtml=n=>`<div class="member"><span class="avatar">${esc(n[0]||'?')}</span>${manager?`<span class="pname" data-person="${esc(n)}">${esc(n)}</span>${isPersonDone(n)?' <span class="done-mark" title="Označené ako hotovo">✅</span>':''}`:esc(n)}${manager?memberAvTag(date,n):''}${(manager && closed && !isOff && feat('confirm'))?`<button class="cfm" data-cf-toggle="${esc(n)}" title="Potvrdenie účasti (kliknutím zmeníš)" style="font-weight:700;${cfNames(date).includes(n)?'color:#7fdc9b;border-color:#3f8f55':'color:#ffb347;border-color:#a8742a'}">${cfNames(date).includes(n)?'✓ potvrdil/a':'⏳ nepotvrdil/a'}</button>${(!cfNames(date).includes(n) && mismatchOf(date,n))?` <span style="color:#ff7b7b;font-size:12px;font-weight:700" title="Napísal/a vedúcemu">⚠ nesedí: ${esc(mismatchOf(date,n).slice(0,80))}</span>`:''}`:''}${manager?`${rateBtns(n)}<button class="remove" data-emp-remove="${esc(n)}" title="Odstrániť">×</button>`:''}</div>`;
     let statusHtml, teamHtml, actionHtml='';
@@ -5952,8 +6032,8 @@
 
     $('canBox').innerHTML = (manager && canSet.length && !isOff && !past) ? `<div class="canbox">✓ Môžu: ${byAvTime(date,canSet).map(n=>withTime(date,n)).join(', ')}</div>` : '';
     $('wantBox').innerHTML = (manager && wantSet.length && !isOff && !past) ? `<div class="wantbox">★ Chcú tento deň${closed?' (nie sú na smene)':''}: ${byAvTime(date,wantSet).map(n=>withTime(date,n)).join(', ')}</div>` : '';
-    { const fl=flexInfo(date); $('flexBox').innerHTML = (manager && fl.length && !isOff && !past) ? `<div class="flexbox">🎯 Chcú jeden z viacerých dní (je im jedno ktorý): ${fl.map(x=>`${esc(x.name)} (${x.want}/${x.of})`).join(', ')}</div>` : ''; }
-    { const sbl=sbInfo(date); $('sbBox').innerHTML = (manager && sbl.length && !isOff && !past) ? `<div class="sbbox">🪑 <b>Náhradníci (záloha):</b>${sbl.map(x=>`<div class="jrow"><span>${esc(x.name)}${x.t?` <span class="sub">(hlásil/a sa ${esc(fmtTsShort(x.t))})</span>`:''}</span><span><button class="cfm" data-sb-add="${esc(x.name)}">→ Na smenu</button><button class="cfm" data-sb-del="${esc(x.name)}">✕</button></span></div>`).join('')}</div>` : ''; }
+    { const fl=flexInfo(date); $('flexBox').innerHTML = (manager && fl.length && !isOff && !past) ? `<div class="flexbox">🎯 Chcú jeden z viacerých dní (je im jedno ktorý): ${fl.map(x=>`${esc(x.name)} (${esc(x.want)}/${esc(x.of)})`).join(', ')}</div>` : ''; }
+    { const sbl=sbInfo(date); $('sbBox').innerHTML = (manager && sbl.length && !isOff && !past) ? `<div class="sbbox">🪑 <b>Náhradníci (záloha):</b>${sbl.map(x=>`<div class="jrow"><span>${esc(x.name)}${x.t?` <span class="sub">(hlásil/a sa ${esc(fmtTsShort(x.t))})</span>`:''}</span><span><button class="cfm" data-sb-add="${esc(x.name)}">→ Na smenu</button><button class="cfm" data-sb-del="${esc(x.name)}" data-sb-key="${esc(x.key)}">✕</button></span></div>`).join('')}</div>` : ''; }
     $('naBox').innerHTML = (manager && cantList.length && !isOff) ? `<div class="nabox">✗ Nemôžu: ${cantList.map(x=>esc(x.name)+(x.rec?' (pravidelne)':'')).join(', ')}</div>` : '';
     if(keepSel && $('addEmpSelect') && Array.from($('addEmpSelect').options).some(o=>o.value===keepSel)) $('addEmpSelect').value=keepSel;
     const again=()=>openShift(selected);
@@ -5966,10 +6046,10 @@
     on('copyList',()=>copyDayList(selected));
     on('swapBtn',()=>openSwapModal(selected));
     on('subBtn',()=>requestSub(selected).then(again));
-    on('subCancel',()=>{ const r=Object.keys(swaps||{}).map(id=>({ id, ...swaps[id] })).find(x=>x.from===myName && x.day===selected && x.status==='open'); if(r) swapCancel(r.id).then(again); });
+    on('subCancel',()=>{ const r=Object.keys(swaps||{}).map(id=>({ ...swaps[id], id })).find(x=>x.from===myName && x.day===selected && x.status==='open'); if(r) swapCancel(r.id).then(again); });
     on('standbyBtn',()=>toggleStandby(selected).then(again));
     document.querySelectorAll('#sbBox [data-sb-add]').forEach(x=>x.onclick=()=>addEmployeeToDay(selected, x.dataset.sbAdd).then(again));
-    document.querySelectorAll('#sbBox [data-sb-del]').forEach(x=>x.onclick=()=>removeStandby(selected, x.dataset.sbDel).then(again));
+    document.querySelectorAll('#sbBox [data-sb-del]').forEach(x=>x.onclick=()=>removeStandby(selected, x.dataset.sbDel, x.dataset.sbKey).then(again));   // (bod 4 doplnky) maže skutočný kľúč
     on('confirmDay',()=>setConfirm(selected, !cfNames(selected).includes(myName)).then(again));
     on('mismatchDay',()=>reportMismatch(selected).then(again));
     document.querySelectorAll('[data-cf-toggle]').forEach(x=>x.onclick=()=>setConfirm(selected, !cfNames(selected).includes(x.dataset.cfToggle), x.dataset.cfToggle).then(again));
@@ -6005,7 +6085,8 @@
     const vis=getVisibleMonths()[0]; const visKey=`${vis.year}-${String(vis.month+1).padStart(2,'0')}`;
     set.add(visKey);
     const label=ym=>{ const [y,m]=ym.split('-'); const n=MONTHS[parseInt(m,10)-1]; return n.charAt(0).toUpperCase()+n.slice(1)+' '+y; };
-    const opts=Array.from(set).sort().map(ym=>`<option value="${ym}">${label(ym)}</option>`);
+    // (bod 4) do ponuky len skutočné mesiace RRRR-MM (zlý kľúč dňa nesmie zhodiť export ani sa dostať do HTML)
+    const opts=Array.from(set).filter(ym=>/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)).sort().map(ym=>`<option value="${esc(ym)}">${esc(label(ym))}</option>`);
     $('exportMonth').innerHTML=`<option value="all">Všetko (celé obdobie)</option>`+opts.join('');
     $('exportMonth').value=visKey;
     $('exportModal').classList.add('open');
@@ -6035,7 +6116,7 @@
         (d.reservations||[]).map(r=>r.title+(r.note?` (${r.note})`:'')+(r.staff?` · potrebných ${r.staff}`:'')).join('; '), cantNamesFor(k).join(', '), canInfo(k).join(', '), wantInfo(k).join(', ')]);
     });
 
-    const per={};
+    const per=dict();   // (bod 4 doplnky) meno zo zariadenia ("__proto__", "constructor") je obyčajný kľúč
     keys.forEach(k=>{ const d=dayObj(k); (d.employees||[]).forEach(n=>{ const e=per[n]||(per[n]={conf:[],pend:[]}); (d.closed?e.conf:e.pend).push(fmt(k)); }); });
     const rows2=[['Zamestnanec','Potvrdené smeny','Čakajúce prihlásenia','Dátumy potvrdených smien','Dni cez víkend (pi–ne)','Dni cez týždeň (po–št)','Dni spolu']];
     Object.keys(per).sort((a,b)=>a.localeCompare(b,'sk')).forEach(n=>{ const st=empStats(n, month==='all'?null:month, false); rows2.push([n, per[n].conf.length, per[n].pend.length, per[n].conf.join(', '), st.wkndDays, st.weekDays, st.days]); });
