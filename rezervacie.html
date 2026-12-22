@@ -1160,6 +1160,7 @@
   // 📝 poznámka priamo z tabuľky dňa (null = zmazať, nie undefined – pouč. #1)
   async function editNote(id) {
     const b = bookings[id]; if (!b || busyAct) return;
+    if (isAnonB(b)) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (2026-12-22, C6) GDPR – len na čítanie
     const v = prompt(`Poznámka k rezervácii ${b.name} (web ju nevidí, prázdne = zmazať):`, b.note || '');
     if (v === null) return;
     busyAct = true;
@@ -1177,18 +1178,19 @@
   function openMore(id, t) { if (bookings[id]) { more = { id, t }; render(); } }
   function moreGo(fn) { more = null; render(); fn(); }
   function moreHtml() {
-    const b = { ...bookings[more.id], id: more.id }, st = stOf(b);
+    const b = { ...bookings[more.id], id: more.id }, st = stOf(b), an = isAnonB(b);   // 🛡 (2026-12-22, C6) anonymizovaná = len ℹ Detail
     return `<div class="ov" onclick="ovBg(event)"><div class="box menu">
       <button class="x" onclick="closeOv()">✕</button>
       <h3>${esc(b.name)} <span class="mut" style="font-size:14px;font-weight:400">${esc(showT(more.t))}</span></h3>
+      ${an ? '<div class="info" style="margin-bottom:4px">🛡 Anonymizované (GDPR) – len na čítanie</div>' : ''}
       ${b.note ? `<div class="info" style="margin-bottom:4px">📝 ${esc(b.note)}</div>` : ''}
-      ${st === 'pre' ? `<button class="btn" onclick="moreGo(()=>preYes('b',${jsArg(b.id)}))">✓ Súhlasia</button>` : ''}
-      <button class="btn ghost" onclick="moreGo(()=>editNote(${jsArg(b.id)}))">📝 ${b.note ? 'Upraviť poznámku' : 'Napísať poznámku'}</button>
-      ${st === 'new' || st === 'confirmed' || st === 'pre' ? `<button class="btn ghost" onclick="moreGo(()=>setStatus(${jsArg(b.id)},'arrived'))">🚶 Prišli</button>` : ''}
-      ${st === 'arrived' ? `<button class="btn ghost" onclick="moreGo(()=>setStatus(${jsArg(b.id)},'confirmed'))">↺ Ešte neprišli</button>` : ''}
+      ${!an && st === 'pre' ? `<button class="btn" onclick="moreGo(()=>preYes('b',${jsArg(b.id)}))">✓ Súhlasia</button>` : ''}
+      ${an ? '' : `<button class="btn ghost" onclick="moreGo(()=>editNote(${jsArg(b.id)}))">📝 ${b.note ? 'Upraviť poznámku' : 'Napísať poznámku'}</button>`}
+      ${!an && (st === 'new' || st === 'confirmed' || st === 'pre') ? `<button class="btn ghost" onclick="moreGo(()=>setStatus(${jsArg(b.id)},'arrived'))">🚶 Prišli</button>` : ''}
+      ${!an && st === 'arrived' ? `<button class="btn ghost" onclick="moreGo(()=>setStatus(${jsArg(b.id)},'confirmed'))">↺ Ešte neprišli</button>` : ''}
       <button class="btn ghost" onclick="moreGo(()=>openDetail(${jsArg(b.id)}))">ℹ Detail${canSeeContact() ? ' (telefón, e-mail)' : ''}</button>
-      <button class="btn ghost" onclick="moreGo(()=>openForm(${jsArg(b.id)}))">✎ Upraviť rezerváciu</button>
-      ${st !== 'cancelled' ? `<button class="btn red" onclick="moreGo(()=>cancelBooking(${jsArg(b.id)}))">✕ Zrušiť rezerváciu</button>` : ''}
+      ${an ? '' : `<button class="btn ghost" onclick="moreGo(()=>openForm(${jsArg(b.id)}))">✎ Upraviť rezerváciu</button>`}
+      ${!an && st !== 'cancelled' ? `<button class="btn red" onclick="moreGo(()=>cancelBooking(${jsArg(b.id)}))">✕ Zrušiť rezerváciu</button>` : ''}
     </div></div>`;
   }
 
@@ -1389,10 +1391,12 @@
     const u = {};
     if (k === 'b') {
       const b = bookings[id]; if (!b) return;
+      if (isAnonB(b)) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
       u[`${base()}/bookings/${id}/pre`] = null;
       if ((b.status || 'new') === 'new') u[`${base()}/bookings/${id}/status`] = 'confirmed';
       tableQsOf(b).forEach(x => { u[`queue/${x.id}/pre`] = null; });   // všetky jej stoly
     } else if (k === 'a') {
+      if (attrGroupIds(id).some(x => isAnonA(attrs[x]))) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
       attrGroupIds(id).forEach(x => { u[`${base()}/attr/${x}/pre`] = null; const q = env === 'live' ? qOfAttr(x) : null; if (q) u[`queue/${q.id}/pre`] = null; });
     } else qSibs(id).forEach(x => { u[`queue/${x.id}/pre`] = null; });
     busyAct = true;
@@ -1747,6 +1751,7 @@
   // z Objednávok (attractions/<id>, napr. Biliard „8“). V Objednávkach je každá v poradovníku svojho typu (queue.stationId).
   function openAttr(id, preset) {
     const a = id && attrs[id];
+    if (a && isAnonA(a)) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (2026-12-22, C6) GDPR – len na čítanie
     if (a) {
       const g = a.grp || id;
       // atrakcie zo skupiny, ktoré už v Objednávkach odklikli, sa do úpravy neberú (uloženie by ich tam vrátilo)
@@ -1814,6 +1819,7 @@
   async function saveAttr() {
     blurNow();
     if (!af || busyAct) return;
+    if (af.ids.some(id => isAnonA(attrs[id]))) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
     const name = String(af.name || '').trim().slice(0, 80), people = af.people === '' ? 0 : Math.round(+af.people);
     const note = String(af.note || '').trim().slice(0, 400);
     const fail = m => { af.err = m; render(); };
@@ -1896,7 +1902,9 @@
     busyAct = false; render();
   }
   async function setStatus(id, st) {
-    if (busyAct) return; busyAct = true;
+    if (busyAct) return;
+    if (isAnonB(bookings[id])) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
+    busyAct = true;
     try { await firebase.database().ref(`${base()}/bookings/${id}/status`).set(st); toast(STATUS[st]); }
     catch (e) { toast('Nepodarilo sa uložiť.'); }
     busyAct = false;
@@ -1904,6 +1912,7 @@
   // 🏁 jedna hra odohratá / späť (keď sú odohraté všetky a ešte neboli „prišli“, označí sa aj prišli)
   async function togglePlayed(id, key) {
     const b = bookings[id]; if (!b || busyAct) return;
+    if (isAnonB(b)) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
     const on = !isPlayed(b, key), u = {};
     u[`${base()}/bookings/${id}/played/${key}`] = on ? true : null;
     if (on && (b.status === 'new' || b.status === 'confirmed')) u[`${base()}/bookings/${id}/status`] = 'arrived';
@@ -1925,6 +1934,7 @@
   }
   async function cancelBooking(id) {
     const b = bookings[id]; if (!b || busyAct) return;
+    if (isAnonB(b)) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
     if (!confirm(`Zrušiť rezerváciu ${b.name}? Časy sa na webe uvoľnia.`)) return;
     busyAct = true;
     const u = {}; u[`${base()}/bookings/${id}/status`] = 'cancelled'; freeSlotsPatch(u, id, b); tablePatch(u, id, b, true);
@@ -1967,6 +1977,7 @@
   function openClosed(id, preset) {
     blurNow();
     const b = id && bookings[id];
+    if (b && isAnonB(b)) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
     if (b) { const [from, to] = closedRange(b); cf = { id, date: (firstGame(b) || {}).date || sheetDay, from, to, name: b.name && b.name !== CLOSED_NAME ? b.name : '', note: b.note || '', pre: isPre(b), err: '', warn: '' }; }
     else {
       const d = (preset && preset.day) || sheetDay, h = hoursFor(d);
@@ -2007,6 +2018,7 @@
   async function saveClosed() {
     blurNow();
     if (!cf || busyAct) return;
+    if (cf.id && isAnonB(bookings[cf.id])) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
     const name = (String(cf.name || '').trim() || CLOSED_NAME).slice(0, 80), note = String(cf.note || '').trim().slice(0, 400), d = cf.date;
     const fail = m => { cf.err = m; cf.warn = ''; render(); };
     if (!/^20\d\d-\d\d-\d\d$/.test(d)) return fail('Vyber deň.');
@@ -2049,6 +2061,7 @@
   // preset = {day, time} pri ťuknutí na prázdny riadok hárku
   function openForm(id, preset) {
     const b = id ? bookings[id] : null;
+    if (b && isAnonB(b)) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (2026-12-22, C6) GDPR – len na čítanie
     if (b && isClosed(b)) return openClosed(id);
     sel = '';
     if (b) {
@@ -2118,6 +2131,7 @@
   async function saveForm() {
     blurNow();
     if (!f || busyAct) return;
+    if (f.id && isAnonB(bookings[f.id])) return toast('Anonymizovaný záznam sa nedá upraviť');   // 🛡 (C6)
     const name = f.name.trim(), phone = f.phone.trim() ? normalizePhone(f.phone.trim()) : '', email = f.email.trim(),
       players = f.players === '?' ? 0 : parseInt(f.players, 10), note = f.note.trim().slice(0, 400), seat = f.seat.trim().slice(0, 60), P = fPkg(), mc = !!P;
     const fail = m => { f.err = m; render(); };
@@ -2855,7 +2869,7 @@
           <div class="acts" style="margin-top:8px"><button class="btn ghost sm" onclick="setRezEveryone(true)">Zaškrtnúť všetkých</button><button class="btn ghost sm" onclick="setRezEveryone(false)">🔐 Len vedúci</button></div>`
           : '<p class="hint" style="margin:0">Načítavam zamestnancov…</p>'}
         <p class="hint" style="margin:8px 0 0">Zaškrtnutý človek uvidí na úvode dlaždicu 🎯 Rezervácie, hárok, kalendár a zoznam a môže rezervovať a označovať 🚶 prišli / 🏁 odohraté. Telefón, e-mail, nastavenia a mazanie má len vedúci. Nový zamestnanec prístup nemá, kým ho tu nezaškrtneš.</p>`);
-    const appPart = who + pkgSettingsHtml() + iconsSettingsHtml();
+    const appPart = who + pkgSettingsHtml() + iconsSettingsHtml() + gdprSettingsHtml();   // 🛡 (C6) len vedúci
     if (!cfgLoaded) return appPart + '<p class="empty">Načítavam nastavenia…</p>';
     if (!cfgF) { cfgF = cfgFromB(B); cfgDirty = false; }
     const c = cfgF, K = chgKind === 'can' ? 'mailCan' : 'mailChg';
@@ -3041,12 +3055,13 @@
   }
   // ---- okno: detail rezervácie ----
   function detailHtml(b) {
-    const st = stOf(b), g = gamesOf(b), mc = isMc(b);
+    const st = stOf(b), g = gamesOf(b), mc = isMc(b), an = isAnonB(b);   // 🛡 (2026-12-22, C6) anonymizovaná = len na čítanie, V ostane 🗑
     const created = typeof b.createdAt === 'number' ? new Date(b.createdAt) : null;
     const a = mc ? mcAttr(b) : null;
     return `<div class="ov" onclick="ovBg(event)"><div class="box${mc ? ' mc' : ''}">
       <button class="x" onclick="closeOv()">✕</button>
       <h3>${esc(b.name)}</h3>
+      ${an ? '<div class="info" style="margin-bottom:6px">🛡 Anonymizované (GDPR) – len na čítanie</div>' : ''}
       <div><span class="tag ${st}" style="margin-left:0">${STATUS[st]}</span>${allPlayed(b) ? '<span class="tag played">🏁 všetko odohraté</span>' : ''}${mc ? `<span class="tag mc">${pIc(b)} ${esc(pkgOf(b).name)}</span>` : isClosed(b) ? `<span class="tag" style="background:${CLOSED_COLOR};color:#fff">🔒 Uzavretá spoločnosť ${closedRange(b).join('–')}</span>` : '<span class="tag src">🔫 Laser game</span>'}${b.source === 'admin' ? '<span class="tag src">zapísali sme my</span>' : '<span class="tag src">z webu</span>'}</div>
       ${(iss => iss.length ? `<div class="issues">${iss.map(x => '❗ ' + esc(x)).join('<br>')}</div>` : '')([...new Set(g.map(x => x.date))].flatMap(dd => issuesOf(b, dd)))}
       ${st === 'pre' ? `<div class="prew">⏳ <b>Predbežná rezervácia</b> – čakáme, či zákazník súhlasí. Miesto je podržané, nikto iný si ho nezarezervuje (ani na webe).</div>` : ''}
@@ -3056,7 +3071,7 @@
         ${isClosed(b) ? '🔒 celý laser game je v tom čase len pre nich<br>' : `👥 ${+b.players > 0 ? `<b>${esc(b.players)}</b> ${plural(+b.players, 'osoba', 'osoby', 'osôb')}` : '<b>?</b> počet osôb neuviedli'}${b.seat ? ` · 📍 <b>${esc(b.seat)}</b>` : ''}<br>`}
         ${!mc && arrOf(b) ? `🚪 príchod <b>${esc(showT(arrOf(b)))}</b><br>` : ''}
         🕹 ${[...new Set(g.map(x => x.date))].map(dd => `${esc(dayTitle(dd))}: <b>${g.filter(x => x.date === dd).map(x => nightT(x.time)).join(' · ')}</b>`).join('; ')} <span style="color:var(--muted)">(${g.length} ${plural(g.length, 'hra', 'hry', 'hier')}${g.some(x => isPlayed(b, x.key)) ? `, odohraté ${g.filter(x => isPlayed(b, x.key)).length}` : ''})</span>
-        ${st !== 'cancelled' ? `<div class="games">${g.map(x => `<button class="gm${isPlayed(b, x.key) ? ' on' : ''}" onclick="togglePlayed(${jsArg(b.id)},${jsArg(x.key)})">${g.some(y => y.date !== x.date) ? esc(dayTitle(x.date)) + ' ' : ''}${nightT(x.time)} ${isPlayed(b, x.key) ? '🏁 odohratá' : '· ťukni = odohratá'}</button>`).join('')}</div>` : ''}
+        ${st !== 'cancelled' && !an ? `<div class="games">${g.map(x => `<button class="gm${isPlayed(b, x.key) ? ' on' : ''}" onclick="togglePlayed(${jsArg(b.id)},${jsArg(x.key)})">${g.some(y => y.date !== x.date) ? esc(dayTitle(x.date)) + ' ' : ''}${nightT(x.time)} ${isPlayed(b, x.key) ? '🏁 odohratá' : '· ťukni = odohratá'}</button>`).join('')}</div>` : ''}
         ${(qs => qs.length ? `🪑 ${qs.length < 2 ? `Stôl <b>${esc(tableName(qs[0].tableId))}</b>` : qIsJoin(qs) ? `Spojené stoly <b>${esc(qs.map(x => tableName(x.tableId)).filter(Boolean).join(' + '))}</b>`
           : `Celá skupina <b>${esc(qGrpOf(qs))}</b> (${esc(qs.map(x => tableName(x.tableId)).filter(Boolean).join(', '))})`}${qs[0].reserveAt ? ' od <b>' + new Date(qs[0].reserveAt).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) + '</b>' : ''} <span style="color:var(--muted)">(${qs.length > 1 ? 'rezervované' : 'rezervovaný'} v Objednávkach)</span><br>`
           : b.tableQ ? '<span style="color:var(--muted)">🪑 stôl už bol v Objednávkach odbavený</span><br>' : '')(tableQsOf(b))}
@@ -3069,12 +3084,12 @@
         <br><span style="color:var(--muted);font-size:13px">${whoHtml(bkBy(b), created ? b.createdAt : null)}</span>
       </div>
       <div class="acts">
-        ${st === 'pre' ? `<button class="btn sm" onclick="preYes('b',${jsArg(b.id)})">✓ Súhlasia</button>` : ''}
+        ${an ? '' : `${st === 'pre' ? `<button class="btn sm" onclick="preYes('b',${jsArg(b.id)})">✓ Súhlasia</button>` : ''}
         ${st === 'new' ? `<button class="btn sm" onclick="setStatus(${jsArg(b.id)},'confirmed')">✓ Potvrdiť</button>` : ''}
         ${st === 'new' || st === 'confirmed' || st === 'pre' ? `<button class="btn sm ghost" onclick="setStatus(${jsArg(b.id)},'arrived')">🚶 Prišli</button>` : ''}
         ${st === 'arrived' ? `<button class="btn sm ghost" onclick="setStatus(${jsArg(b.id)},'confirmed')">↺ Ešte neprišli</button>` : ''}
         <button class="btn sm ghost" onclick="openForm(${jsArg(b.id)})">${st === 'cancelled' ? '↺ Obnoviť (✎ Upraviť)' : '✎ Upraviť'}</button>
-        ${st !== 'cancelled' ? `<button class="btn sm red" onclick="cancelBooking(${jsArg(b.id)})">${st === 'pre' ? '✕ Nesúhlasia' : '✕ Zrušiť'}</button>` : ''}
+        ${st !== 'cancelled' ? `<button class="btn sm red" onclick="cancelBooking(${jsArg(b.id)})">${st === 'pre' ? '✕ Nesúhlasia' : '✕ Zrušiť'}</button>` : ''}`}
         ${isMgr ? `<button class="btn sm red" onclick="deleteBooking(${jsArg(b.id)})">🗑 Zmazať</button>` : ''}
       </div></div></div>`;
   }
@@ -3237,7 +3252,7 @@
     else if (!loaded && !loadErr) { app.innerHTML = html + '<p class="empty">Načítavam rezervácie…</p>'; return; }
     else html += view === 'cal' ? preBoxHtml() + calHtml() : view === 'sheet' ? preBoxHtml() + sheetHtml() : view === 'play' ? playHtml() : preBoxHtml() + listHtml();
     html += `<p class="empty" style="font-size:12px;margin-top:14px">${env === 'test' ? '🧪 Testovacia časť – sem idú rezervácie z webu, kým je plugin v režime „Test“.' : '🟢 Ostré rezervácie zákazníkov z webu.'} Čo tu pridáš, upravíš alebo zrušíš, sa hneď ukáže na webe (obsadené / voľné časy).</p>
-      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-08b</footer>`;
+      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-22</footer>`;
     if (f) html += formHtml();
     else if (af) html += attrFormHtml();
     else if (tf) html += tblFormHtml();
@@ -3302,6 +3317,14 @@
       const kCb = kRef.on('value', s => { contacts = goodKeys(s.val()); contactsLoaded = true; fillLateContacts(); migrateContacts(); scheduleSelfSync(); scheduleOrphans(); renderSoon(); },
         e => { console.warn('[rezervácie contacts]', e); contactsLoaded = true; renderSoon(); });
       offFns.push(() => kRef.off('value', kCb));
+    }
+    // 🛡 (2026-12-22, C6) GDPR – nastavenia a počty posledného náhľadu (len vedúci; settings číta V aj zariadenie, zapisuje len V)
+    gdprCfg = undefined;
+    if (canSeeContact()) {
+      const gRef = db.ref('settings/gdpr');
+      const gCb = gRef.on('value', s => { const v = s.val(); gdprCfg = v && typeof v === 'object' ? v : {}; renderSoon(); gdprSoon(); },
+        e => { console.warn('[GDPR] settings/gdpr', e); gdprCfg = undefined; renderSoon(); });
+      offFns.push(() => gRef.off('value', gCb));
     }
     // 🪑 kontakty stolov – vždy laser/live (v 🟢 Ostrom je to ten istý uzol, Firebase ho stiahne len raz)
     qContacts = Object.create(null); qcLoaded = false;
@@ -3383,12 +3406,12 @@
     if (!canSeeContact() || !loaded || !contactsLoaded || selfOk !== true || selfBusy) return;
     const u = {}, want = {}, now = Date.now();
     Object.entries(bookings || {}).forEach(([id, b]) => { const t = (contacts[id] || {}).tok;
-      if (b && t && b.name && b.games && Object.keys(b.games).length) want[t] = selfOf({ ...b, id }, contacts[id]); });
+      if (b && t && b.name && b.games && Object.keys(b.games).length && !isAnonB(b)) want[t] = selfOf({ ...b, id }, contacts[id]); });
     Object.entries(want).forEach(([t, v]) => { delete selfGone[t]; if (canonJson(selfIdx[t]) !== canonJson(v)) u[`${base()}/self/${t}`] = v; });
     let later = false;
     Object.entries(selfIdx || {}).forEach(([t, v]) => {
       if (want[t]) return;
-      if (v && bookings[v.b] && !(contacts[v.b] && contacts[v.b].tok !== t)) return;   // rezervácia je, len ešte nemá kontakty načítané
+      if (v && bookings[v.b] && !isAnonB(bookings[v.b]) && !(contacts[v.b] && contacts[v.b].tok !== t)) return;   // rezervácia je, len ešte nemá kontakty načítané
       selfGone[t] = selfGone[t] || now;
       if (now - selfGone[t] > 60e3) u[`${base()}/self/${t}`] = null; else later = true;
     });
@@ -3424,20 +3447,22 @@
   let orphTimer = null;
   function scheduleOrphans() { clearTimeout(orphTimer); orphTimer = setTimeout(cleanOrphans, 5000); }
   function cleanOrphans() {
+    if (!srvKnown()) return;   // 🕒 (2026-12-22, C6) dni a odpočty podľa času servera – posunuté hodiny zariadenia nič nezmažú skôr; spustí ho prvý offset
     if (!canSeeContact() || env !== 'live' || !loaded || !contactsLoaded || !qcLoaded || !queueLoaded || !attrOk || zrOk === null) return;
-    const used = new Set(Object.keys(bookings || {})), old = addDays(todayKey(), -7);
+    const used = new Set(Object.keys(bookings || {})), old = addDays(srvToday(), -7);
     Object.entries(queueMap || {}).forEach(([k, q]) => { used.add(k); if (q && q.grp) used.add(String(q.grp)); });
     Object.entries(attrs || {}).forEach(([k, a]) => { if (a && !(String(a.date || '') < old)) { used.add(k); if (a.grp) used.add(String(a.grp)); } });
     // 🕘 (2026-11-27) zrušená atrakcia / stôl, ktorej deň ešte neprešiel: kontakt ostane (vedúci jej zavolá), zmaže sa až potom (po 2 dňoch)
-    zrAll().forEach(x => { if ((x.k === 'a' || x.k === 'q') && x.ref && !(x.d < todayKey())) used.add(String(x.ref)); });
+    zrAll().forEach(x => { if ((x.k === 'a' || x.k === 'q') && x.ref && !(x.d < srvToday())) used.add(String(x.ref)); });
     // staré záznamy histórie zrušených (deň rezervácie pred viac ako ZR_DAYS dňami) – zvlášť, nech prípadná chyba nezastaví kontakty
     if (zrOk) {
-      const zl = addDays(todayKey(), -ZR_DAYS), zu = {};
+      const zl = addDays(srvToday(), -ZR_DAYS), zu = {};
       Object.entries(zrB).forEach(([id, x]) => { if (!x || !(String(x.d || '') >= zl)) zu[`${base()}/zrusene/${id}`] = null; });
       if (Object.keys(zu).length) firebase.database().ref().update(zu).catch(e => console.warn('[zrušené] upratanie', e));
     }
     let seen = {}; try { seen = JSON.parse(ls.get('cpOrphC') || '{}') || {}; } catch (e) {}
-    const t = Date.now(), next = {}, u = {};
+    if (ls.get('cpOrphV') !== '2') { seen = {}; ls.set('cpOrphV', '2'); }   // (C6) staré odpočty boli podľa hodín zariadenia → začať odznova
+    const t = srvNow(), next = {}, u = {};
     Object.entries(contacts || {}).forEach(([k, c]) => {
       if (used.has(k) || !c || c.tok) return;
       // { f: odkedy ho toto zariadenie vidí bez rezervácie, l: kedy naposledy }; starý tvar (len číslo) = začať odznova
@@ -3449,6 +3474,310 @@
     if (Object.keys(u).length) firebase.database().ref().update(u).then(() => console.info('[kontakty] upratané po odbavených rezerváciách:', Object.keys(u).length))
       .catch(e => console.warn('[kontakty] upratanie', e));
   }
+
+  // ===================== 🛡 (2026-12-22, V1 časť C6) GDPR – čas servera a náhľad (fáza 1) =====================
+  // Osobné údaje rezervácií (mená, telefóny, e-maily, poznámky) sa po GDPR_MONTHS mesiacoch anonymizujú, štatistiky ostanú
+  // (SPEC-MZDY-KODY-GDPR §3). Fáza 1 = len náhľad: appka vedúceho raz denne spočíta, čo by sa zmenilo, a do settings/gdpr zapíše
+  // len počty (prevAt, lastCut, lastN). Mená, telefóny ani e-maily nikam neukladá ani nepíše do konzoly. Samotná anonymizácia
+  // je fáza 2 (C7) – až so súhlasom majiteľa. Vek záznamu = najneskorší deň, ktorý sa v ňom dá nájsť (podľa času servera).
+  // Blok je nad try { } zámerne: let/const v try by funkcie mimo neho nevideli a render() nižšie ho už potrebuje.
+  const KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const dayOf = ts => typeof ts === 'number' && ts > 0 ? bizOfTs(ts).date : '';
+  const latest = (...ks) => ks.filter(k => typeof k === 'string' && KEY_RE.test(k)).sort().pop() || '';   // len text: objekt od zariadenia nespadne
+  const lastGame = o => latest(...Object.keys(o && typeof o === 'object' ? o : {}).map(g => g.slice(0, 10)));
+  function addMonthsKey(k, n) { const [y, m, d] = k.split('-').map(Number), t = new Date(y, m - 1 + n, 1, 12);
+    t.setDate(Math.min(d, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate())); return iso(t); }   // 29. 2. → 28. 2.
+  const ageB = b => latest(lastGame(b.games), lastGame(b.played), dayOf(b.createdAt), dayOf(b.ch));
+  const ageA = a => latest(a.date, dayOf(a.createdAt));
+  const ageZ = z => latest(z.d, dayOf(z.at));
+  const ageQ = L => latest(dayOf(L.endedAt), dayOf(L.createdAt), dayOf(L.restoredAt), dayOf(L.q && L.q.reserveAt), dayOf(L.q && L.q.createdAt));
+  const gdprCut = () => addMonthsKey(srvToday(), -GDPR_MONTHS);
+  const isOld = (age, cut) => age !== '' && age < cut;
+
+  // 🕒 čas servera (.info/serverTimeOffset, odber v try nižšie): GDPR aj upratovanie kontaktov rátajú dni podľa neho. Keď sa hodiny
+  // zariadenia pohnú o 30 s a viac (ručná zmena, uspatie), offset sa zahodí a appka sa znova pripojí po nový – počas behu GDPR až po ňom.
+  let serverOffset = null, lastOffset = null, offsetBase = 0, netOk = false, clockPending = false;
+  const clockDrift = () => Date.now() - performance.now() - offsetBase;       // ako sa pohli hodiny zariadenia od synchronizácie
+  const srvKnown = () => serverOffset !== null, srvNow = () => Date.now() + serverOffset, srvToday = () => bizOfTs(srvNow()).date;
+  function setServerOffset(v) { const first = serverOffset === null; serverOffset = lastOffset = v; offsetBase = Date.now() - performance.now();
+    if (first) { scheduleOrphans(); gdprSoon(); } }
+  function clockReconnect() { clockPending = false; const d = firebase.database(); d.goOffline(); d.goOnline(); }   // nový offset po znovupripojení
+  function checkClock() { if (serverOffset === null || Math.abs(clockDrift()) < 30e3) return;
+    serverOffset = null;
+    if (gdprBusy) { clockPending = true; return; }
+    setTimeout(clockReconnect, 0); }
+  const gdprTO = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  const gdprSleep = ms => new Promise(r => setTimeout(r, ms));
+
+  const GDPR_MONTHS = 12, GDPR_V = 1, GDPR_PHASE = 1;                 // časť C7 nastaví GDPR_PHASE = 2
+  const ANON = 'Anonym (GDPR)', GDPR_BATCH_L = 25, GDPR_BATCH_Q = 200, GDPR_MAX = 500, GDPR_LIMIT = 60e3;
+  let gdprCfg, gdprBusy = false, gdprTimer = null, rulesGdpr = null, gdprAsk = null, gdprPrev = null, gdprErr = '', gdprNdOpen = false;
+  let gdprAutoOff = false;   // automatický beh skončil chybou → v tomto otvorení už len ručne (zápis lastErr by ho cez odber settings/gdpr spúšťal dookola)
+  function gdprSoon(ms = 10e3) { clearTimeout(gdprTimer); gdprTimer = setTimeout(() => gdprRun(false), ms); }
+  // zapisuje sa len z ostrej adresy appky; kópia (localhost, rezervacie-test.html…) je len náhľad – ani localStorage sa nemení (rovnaký pôvod)
+  const GDPR_HOST = 'smenychillpoint.github.io', GDPR_PATH = /^\/chillpointsmeny\/rezervacie(\.html)?$/i, GDPR_PROTO = 'https:';
+  const gdprWriteOk = (l = location) => l.protocol === GDPR_PROTO && l.hostname === GDPR_HOST && GDPR_PATH.test(l.pathname);
+  const gdprGuard = cut => gdprWriteOk() && GDPR_MONTHS >= 12 && KEY_RE.test(cut || '') && srvKnown() && cut <= addDays(srvToday(), -365);   // C7
+  function gdprTypical() { const L = Object.values((gdprCfg && gdprCfg.log) || {}).filter(x => x && typeof x.n === 'number')   // C7
+    .sort((a, b) => (+b.at || 0) - (+a.at || 0)).slice(0, 10);
+    return Math.max(50, L.length ? Math.round(3 * L.reduce((s, x) => s + x.n, 0) / L.length) : 0); }
+
+  // 🧩 jednotky = čo sa zmení v jednom zázname (u = cesty pre update, real = mení sa osobný údaj, nielen značka anon)
+  const TOK_KEY = /^[A-Za-z0-9_-]{20,40}$/;
+  function bookingUnit(env, id, b, C, S, cOld, mark) {
+    const P = `laser/${env}`, p = `${P}/bookings/${id}`, u = {}, anon = b.pkg === CLOSED_PKG ? CLOSED_NAME : ANON;
+    if (b.name !== anon) u[`${p}/name`] = anon;
+    ['note', 'phone', 'email', 'seat', 'by', 'chOld'].forEach(k => { if (b[k] !== undefined) u[`${p}/${k}`] = null; });
+    const c = C[id], tok = c && typeof c.tok === 'string' ? c.tok : '';
+    if (c !== undefined) { if (cOld) u[`${P}/contacts/${id}`] = null; else if (tok) u[`${P}/contacts/${id}/tok`] = null; }
+    if (S) { if (tok && TOK_KEY.test(tok) && S[tok] !== undefined) u[`${P}/self/${tok}`] = null;
+             Object.entries(S).forEach(([t, s]) => { if (s && s.b === id && TOK_KEY.test(t)) u[`${P}/self/${t}`] = null; }); }
+    const real = Object.keys(u).length > 0;
+    if (mark && !b.anon) u[`${p}/anon`] = firebase.database.ServerValue.TIMESTAMP;
+    return { u, real };
+  }
+  function attrUnit(env, id, a, mark) {
+    const p = `laser/${env}/attr/${id}`, u = {};
+    if (a.name !== ANON) u[`${p}/name`] = ANON;
+    ['note', 'by', 'seat', 'phone', 'email'].forEach(k => { if (a[k] !== undefined) u[`${p}/${k}`] = null; });
+    const real = Object.keys(u).length > 0;
+    if (mark && !a.anon) u[`${p}/anon`] = firebase.database.ServerValue.TIMESTAMP;
+    return { u, real };
+  }
+  const QL_KEEP = new Set(['type', 'tableId', 'people', 'createdAt', 'endedAt', 'restoredAt', 'action', 'qid', 'bk', 'anon']);
+  const QQ_KEEP = new Set(['createdAt', 'reserveAt', 'restoredAt', 'endedAt', 'people', 'pg', 'type', 'tableId', 'grp', 'rezAttr', 'stationId', 'action', 'pre', 'join']);
+  const SEAT_OK = new Set(['gauc', 'stolik', 'any']);
+  const keepF = (o, k, keep) => keep.has(k) || (k === 'seat' && SEAT_OK.has(o.seat));
+  function qlUnit(id, L) {   // zoznam povolených polí (S7): čo nie je v QL_KEEP / QQ_KEEP, ide preč
+    const p = `queueLog/${id}`, u = {};
+    if (L.name !== ANON) u[`${p}/name`] = ANON;
+    Object.keys(L).forEach(k => { if (k !== 'name' && k !== 'q' && !keepF(L, k, QL_KEEP)) u[`${p}/${k}`] = null; });
+    if (L.bk && typeof L.bk === 'object') Object.keys(L.bk).forEach(k => { if (k !== 'p' && k !== 'st') u[`${p}/bk/${k}`] = null; });
+    else if (L.bk !== undefined) u[`${p}/bk`] = null;
+    if (L.q && typeof L.q === 'object') {
+      if (L.q.name !== undefined && L.q.name !== ANON) u[`${p}/q/name`] = ANON;
+      Object.keys(L.q).forEach(k => { if (k !== 'name' && !keepF(L.q, k, QQ_KEEP)) u[`${p}/q/${k}`] = null; });
+    } else if (L.q !== undefined) u[`${p}/q`] = null;
+    const real = Object.keys(u).length > 0;
+    if (!L.anon) u[`${p}/anon`] = firebase.database.ServerValue.TIMESTAMP;
+    return { u, real };
+  }
+  const delUnit = (...paths) => ({ u: Object.fromEntries(paths.map(x => [x, null])), real: true });
+  const isAnonB = b => !!(b && (b.anon || b.name === ANON));
+  const isAnonA = a => !!(a && (a.anon || a.name === ANON));
+
+  // 📥 načítanie: surové údaje oboch prostredí (bez goodKeys/normRec – nech vidno aj poškodené záznamy). PERMISSION na attr,
+  // zrusene alebo self = kategória chýba (null); iná chyba alebo viac ako 30 s = koniec behu.
+  const PUSH_RE = /^-[A-Za-z0-9_-]{19}$/, GAME_RE = /^\d{4}-\d{2}-\d{2}_\d{4}$/, YOUNG = '9999-12-31';   // YOUNG = odkaz, ktorý nikdy nie je starý
+  const isRec = v => !!v && typeof v === 'object';
+  function gdprRaw(v) {   // slovník bez prototypu ako dictOf, ale aj s nie-objektmi (poškodené sa majú dať spočítať)
+    const o = Object.create(null);
+    if (!isRec(v)) return o;
+    Object.keys(v).forEach(k => { o[k] = v[k]; });
+    const p = Array.isArray(v) ? null : Object.getPrototypeOf(v);
+    if (p && p !== Object.prototype && typeof p === 'object' && !hasOwn(o, '__proto__')) o['__proto__'] = p;
+    return o;
+  }
+  const hasF = (o, ks) => ks.every(k => o[k] !== undefined && o[k] !== null);
+  const preB = (id, b) => PUSH_RE.test(id) && isRec(b) && hasF(b, ['name', 'players', 'games', 'consent', 'createdAt', 'status'])
+    && isRec(b.games) && Object.keys(b.games).some(k => GAME_RE.test(k));
+  const preA = (id, a) => PUSH_RE.test(id) && isRec(a) && hasF(a, ['date', 'time', 'what', 'name', 'dur', 'createdAt']);
+  const gdprName = v => strOf(v).slice(0, 80);   // len pre zoznam v pamäti (⚙ Zobraziť) – nikam sa neukladá ani nepíše do konzoly
+  async function gdprLoad() {
+    const db = firebase.database(), get = p => gdprTO(db.ref(p).once('value'), 30e3).then(s => gdprRaw(s.val()));
+    const opt = p => get(p).catch(e => { if (isPerm(e)) return null; throw e; });
+    const one = async env => { const P = `laser/${env}`;
+      const [b, c, a, z, s] = await Promise.all([get(`${P}/bookings`), get(`${P}/contacts`), opt(`${P}/attr`), opt(`${P}/zrusene`), opt(`${P}/self`)]);
+      return { b, c, a, z, s, sl: null, pk: null }; };
+    const [live, test, q, ql] = await Promise.all([one('live'), one('test'), get('queue'), get('queueLog')]);
+    return { env: { live, test }, q, ql };
+  }
+  // slots / pk len pre poškodené staré rezervácie (zmažú sa s nimi); PERMISSION = prázdne, iná chyba = koniec behu
+  async function gdprLoadSP(D, envs, cut) {
+    const get = p => gdprTO(firebase.database().ref(p).orderByKey().endAt(cut).once('value'), 30e3)
+      .then(s => gdprRaw(s.val()), e => { if (isPerm(e)) return gdprRaw(null); throw e; });
+    await Promise.all(envs.map(async env => { const E = D.env[env], P = `laser/${env}`;
+      [E.sl, E.pk] = await Promise.all([get(`${P}/slots`), get(`${P}/pk`)]); }));
+  }
+
+  // 🧮 plán: čo by sa zmenilo – jednotky v poradí rezervácie, atrakcie, zrušené, samostatné kontakty a self, poškodené, queueLog –
+  // a počty N pre lastN. Nič nezapisuje; ten istý vstup = ten istý plán. seen0 / seen = cpGdprSeen
+  // { live: { id kontaktu bez odkazu: kedy ho plán prvý raz videl (čas servera) }, test: {…} }.
+  function gdprPlan(D, cut, mark, seen0, now) {
+    const units = new Map(), list = [], ndList = [], seen = {}, needSP = [], doneC = Object.create(null), doneS = Object.create(null);
+    const N = { lb: 0, tb: 0, la: 0, ta: 0, lz: 0, tz: 0, lc: 0, tc: 0, ls: 0, ts: 0, lx: 0, tx: 0, ql: 0, qx: 0, nd: 0, mk: 0, sk: 0 };
+    const nd = (env, t, id, name) => { N.nd++; ndList.push({ env, t, id, name: gdprName(name) }); };
+    const add = (key, r) => { if (r.real) units.set(key, r); else if (Object.keys(r.u).length) { units.set(key, r); N.mk++; } return r.real; };
+    const E2 = ['live', 'test'].map(env => {
+      const E = D.env[env], P = `laser/${env}`, refs = Object.create(null);
+      const ref = (id, age) => { if (typeof id === 'number') id = String(id); if (typeof id === 'string' && id) (refs[id] = refs[id] || []).push(age); };
+      Object.entries(E.b).forEach(([id, b]) => ref(id, isRec(b) ? ageB(b) : ''));
+      if (E.a) Object.entries(E.a).forEach(([id, a]) => { const g = isRec(a) ? ageA(a) : ''; ref(id, g); if (isRec(a)) ref(a.grp, g); });
+      if (E.z) Object.values(E.z).forEach(z => { if (isRec(z)) ref(z.ref, ageZ(z)); });
+      if (env === 'live') {   // stoly majú kontakty vždy v laser/live
+        Object.entries(D.q).forEach(([id, q]) => { ref(id, YOUNG); if (isRec(q)) ref(q.grp, YOUNG); });
+        Object.values(D.ql).forEach(L => { if (isRec(L)) { const g = ageQ(L); ref(L.qid, g); if (isRec(L.q)) ref(L.q.grp, g); } });
+      }
+      // M3: chýba kategória s odkazmi (attr, zrusene) → kontakt nie je starý (preč len tok), žiadne c:, cpGdprSeen bez zmeny
+      const full = !!E.a && !!E.z;
+      return { env, E, P, l: env[0], refs, full, cOld: id => full && !!refs[id] && refs[id].every(g => isOld(g, cut)) };
+    });
+    E2.forEach(({ env, E, P, l, cOld }) => Object.entries(E.b).forEach(([id, b]) => {
+      if (!preB(id, b)) return;                         // poškodená → nižšie
+      const age = ageB(b);
+      if (!isOld(age, cut)) return;
+      const r = bookingUnit(env, id, b, E.c, E.s, cOld(id), mark);
+      doneC[`${P}/${id}`] = 1;
+      Object.keys(r.u).forEach(p => { if (p.startsWith(`${P}/self/`)) { doneS[p] = 1; N[l + 's']++; } });
+      if (r.u[`${P}/contacts/${id}`] === null) N[l + 'c']++;
+      if (Object.keys(r.u).some(p => p.startsWith(`${P}/bookings/${id}/`) && !p.endsWith('/anon'))) N[l + 'b']++;
+      if (add(`b:${env}:${id}`, r)) list.push({ k: 'b', env, name: gdprName(b.name), day: age });
+    }));
+    E2.forEach(({ env, E, l }) => { if (E.a) Object.entries(E.a).forEach(([id, a]) => {
+      if (!preA(id, a)) return;
+      const age = ageA(a);
+      if (age === '') return nd(env, 'a', id, a.name);
+      if (!isOld(age, cut)) return;
+      if (add(`a:${env}:${id}`, attrUnit(env, id, a, mark))) { N[l + 'a']++; list.push({ k: 'a', env, name: gdprName(a.name), day: age }); }
+    }); });
+    E2.forEach(({ env, E, P, l }) => { if (E.z) Object.entries(E.z).forEach(([id, z]) => {
+      const age = isRec(z) ? ageZ(z) : '';
+      if (age === '') return nd(env, 'z', id, isRec(z) ? z.name : '');
+      if (!isOld(age, cut)) return;
+      add(`z:${env}:${id}`, delUnit(`${P}/zrusene/${id}`)); N[l + 'z']++; list.push({ k: 'z', env, name: gdprName(z.name), day: age });
+    }); });
+    E2.forEach(({ env, E, P, l, refs, full }) => {
+      const s0 = seen0 && isRec(seen0[env]) ? seen0[env] : {};
+      if (!full) seen[env] = s0;                        // M3: záznamy tohto prostredia ostanú bez zmeny
+      else {
+        const s1 = seen[env] = {};
+        Object.keys(E.c).forEach(id => {
+          if (doneC[`${P}/${id}`]) return;              // už v jednotke rezervácie
+          const R = refs[id];
+          if (R) { if (R.every(g => isOld(g, cut))) { add(`c:${env}:${id}`, delUnit(`${P}/contacts/${id}`)); N[l + 'c']++; } return; }
+          // sirota (bez odkazu): zmaže sa, až keď ju plán videl dvakrát s odstupom aspoň 24 h
+          const f = typeof s0[id] === 'number' && s0[id] > 0 && s0[id] <= now ? s0[id] : 0;
+          s1[id] = f || now;
+          if (f && now - f >= 864e5) { add(`c:${env}:${id}`, delUnit(`${P}/contacts/${id}`)); N[l + 'c']++; }
+        });
+      }
+      if (E.s) Object.entries(E.s).forEach(([t, s]) => {
+        if (!TOK_KEY.test(t)) { N.sk++; return; }       // pravidlo by ho nedovolilo zmazať – len počet (S9)
+        if (doneS[`${P}/self/${t}`]) return;
+        const age = isRec(s) ? latest(lastGame(s.d), dayOf(s.ch)) : '';
+        if (isOld(age, cut) || (isRec(s) && typeof s.b === 'string' && isAnonB(ownVal(E.b, s.b)))) { add(`s:${env}:${t}`, delUnit(`${P}/self/${t}`)); N[l + 's']++; }
+        else if (age === '') nd(env, 's', t, isRec(s) ? s.nm : '');
+      });
+    });
+    E2.forEach(({ env, E, P, l }) => {                  // poškodené (neprejdú predkontrolou): staré preč celé, mladé ostanú
+      Object.entries(E.b).forEach(([id, b]) => {
+        if (preB(id, b)) return;
+        const age = isRec(b) ? ageB(b) : '';
+        if (age === '') return nd(env, 'b', id, isRec(b) ? b.name : '');
+        if (!isOld(age, cut)) return;
+        const ps = [`${P}/bookings/${id}`];
+        if (!E.sl) { if (!needSP.includes(env)) needSP.push(env); }
+        else [['slots', E.sl], ['pk', E.pk]].forEach(([k, T]) => Object.entries(T || {}).forEach(([d, m]) => {
+          if (isRec(m)) Object.entries(m).forEach(([w, v]) => { if (v === id) ps.push(`${P}/${k}/${d}/${w}`); }); }));
+        add(`x:${env}:bookings:${id}`, delUnit(...ps)); N[l + 'x']++; list.push({ k: 'x', env, name: gdprName(isRec(b) ? b.name : ''), day: age });
+      });
+      if (E.a) Object.entries(E.a).forEach(([id, a]) => {
+        if (preA(id, a)) return;
+        const age = isRec(a) ? ageA(a) : '';
+        if (age === '') return nd(env, 'a', id, isRec(a) ? a.name : '');
+        if (!isOld(age, cut)) return;
+        add(`x:${env}:attr:${id}`, delUnit(`${P}/attr/${id}`)); N[l + 'x']++; list.push({ k: 'x', env, name: gdprName(a.name), day: age });
+      });
+    });
+    Object.entries(D.ql).forEach(([id, L]) => {         // história stolov (koreň, raz)
+      if (!isRec(L)) { add(`q:${id}`, delUnit(`queueLog/${id}`)); N.qx++; return; }   // nie je objekt → preč celý
+      const age = ageQ(L);
+      if (age === '') return nd('live', 'q', id, L.name);
+      if (!isOld(age, cut)) return;
+      if (add(`q:${id}`, qlUnit(id, L))) { N[PUSH_RE.test(id) ? 'ql' : 'qx']++; list.push({ k: 'q', env: 'live', name: gdprName(L.name), day: age }); }
+    });
+    const keys = [], markKeys = [];
+    units.forEach((r, k) => (r.real ? keys : markKeys).push(k));
+    const qOld = Object.values(D.q).filter(q => isRec(q) && isOld(dayOf(q.reserveAt), cut)).length;   // len hlásenie v ⚙ (rieši Objednávky)
+    return { cut, units, keys, markKeys, n: keys.length, N, list, ndList, qOld, seen, needSP };
+  }
+
+  const gdprCode = e => { const m = String((e && (e.code || e.message)) || ''); return m === 'timeout' || m === 'clock' || m === 'guard' ? m : isPerm(e) ? 'perm' : 'net'; };
+  const GDPR_ERR = { timeout: 'vypršal čas – skúsi sa znova', perm: 'chýbajú oprávnenia', net: 'chyba siete – skúsi sa znova',
+    clock: 'posun hodín zariadenia – pokračuje sa pri ďalšom otvorení', guard: 'poistka zastavila beh – kontaktuj správcu appky' };
+  // ▶ beh: automaticky raz denne (10 s po pripojení, po čase servera, po zmene settings/gdpr), ručne tlačidlom v ⚙. dry = len náhľad
+  // pre „Bez dátumu“ (nezapíše nič, cpGdprSeen ani cpGdprDay sa nezmenia). Fáza 1 zapíše len settings/gdpr {prevAt, lastCut, lastN}.
+  async function gdprRun(manual, dry) {
+    if (!isMgr || gdprBusy || gdprCfg === undefined || !netOk || !srvKnown()) return;
+    const write = !dry && gdprWriteOk();
+    if (!manual) {
+      if (gdprAutoOff || (!write && gdprPrev)) return;  // kópia appky: jeden automatický náhľad na otvorenie
+      if (write && (ls.get('cpGdprDay') === srvToday() || (typeof gdprCfg.lastRun === 'number' && srvNow() - gdprCfg.lastRun < 20 * 3600e3))) return;
+    }
+    gdprBusy = true; gdprErr = ''; renderSoon();
+    const t0 = performance.now();
+    if (write) ls.set('cpGdprDay', srvToday());
+    try {
+      try { await gdprTO(firebase.database().ref('rv/gdpr1').once('value'), 15e3); rulesGdpr = true; }   // sonda: sú zverejnené pravidlá D5?
+      catch (e) { if (isPerm(e)) rulesGdpr = false; }
+      const cut = gdprCut(), D = await gdprLoad();
+      let seen0 = {}; try { seen0 = JSON.parse(ls.get('cpGdprSeen') || '{}') || {}; } catch (e) {}
+      let P = gdprPlan(D, cut, rulesGdpr === true, seen0, srvNow());
+      if (P.needSP.length) { await gdprLoadSP(D, P.needSP, cut); P = gdprPlan(D, cut, rulesGdpr === true, seen0, srvNow()); }
+      if (!srvKnown()) throw new Error('clock');
+      if (performance.now() - t0 > GDPR_LIMIT) throw new Error('timeout');
+      gdprPrev = { ...P, at: srvNow(), dry: !!dry };
+      console.info('[GDPR] náhľad – zmien:', P.n, JSON.stringify(P.N));   // len počty, nikdy mená
+      if (write) {
+        ls.set('cpGdprSeen', JSON.stringify(P.seen));
+        const w = { prevAt: firebase.database.ServerValue.TIMESTAMP, lastCut: cut, lastN: P.N };
+        if (gdprCfg && gdprCfg.lastErr) w.lastErr = null;
+        await gdprTO(firebase.database().ref('settings/gdpr').update(w), 20e3);
+      }
+      if (manual && !dry) toast(write ? '🛡 Náhľad je hotový' : '🧪 Náhľad je hotový (kópia – nič sa nezapísalo)');
+    } catch (e) {
+      const code = gdprCode(e); gdprErr = code;
+      if (!manual) gdprAutoOff = true;                  // ďalší automatický beh až pri ďalšom otvorení appky
+      console.info('[GDPR] beh skončil:', code);
+      if (write && (code === 'timeout' || code === 'clock')) ls.set('cpGdprDay', '');
+      if (write) firebase.database().ref('settings/gdpr/lastErr').set({ at: firebase.database.ServerValue.TIMESTAMP, code }).catch(() => {});
+      if (manual) toast('🛡 Náhľad sa nepodaril: ' + (hasOwn(GDPR_ERR, code) ? GDPR_ERR[code] : code));
+    } finally { gdprBusy = false; if (clockPending) clockReconnect(); renderSoon(); }
+  }
+
+  // ⚙ 🛡 Ochrana osobných údajov (len vedúci): vo fáze 1 počty z posledného náhľadu; kópia appky ukáže len svoj náhľad v pamäti
+  const GDPR_T = { b: 'rezervácia', a: 'atrakcia', z: 'zrušená', s: 'odkaz zákazníka', q: 'história stolov' };
+  function gdprNdShow() { gdprNdOpen = !gdprNdOpen; if (gdprNdOpen && !gdprPrev) gdprRun(true, true); render(); }
+  function gdprSettingsHtml() {
+    if (!isMgr) return '';
+    const g = gdprCfg || {}, test = !gdprWriteOk(), P = gdprPrev, fromCfg = !test && isRec(g.lastN);
+    const N = fromCfg ? g.lastN : P ? P.N : null, cut = fromCfg ? g.lastCut : P ? P.cut : '';
+    const num = k => { const v = N && N[k]; return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0; };
+    const dmy = k => typeof k === 'string' && KEY_RE.test(k) ? k.split('-').map(Number).reverse().join('. ') : '?';
+    const envRow = (ic, nm, l) => `<div>${ic} <b>${nm}:</b> rezervácie laser game: ${num(l + 'b')} · atrakcie: ${num(l + 'a')} · kontakty: ${num(l + 'c')} · odkazy zákazníkov: ${num(l + 's')} · zrušené: ${num(l + 'z')}</div>`;
+    const ndL = P && Array.isArray(P.ndList) ? P.ndList : null;
+    const ndHtml = !gdprNdOpen ? '' : !ndL ? '<div class="mut">Načítavam…</div>' : !ndL.length ? '<div class="mut">Žiadne.</div>'
+      : `<ul style="margin:4px 0 4px 18px;padding:0">${ndL.slice(0, 200).map(x => `<li>${x.env === 'test' ? '🧪' : '🟢'} ${esc(GDPR_T[x.t] || x.t)}: ${esc(x.name || '(bez mena)')} <small class="mut">${esc(x.id)}</small></li>`).join('')}</ul>${ndL.length > 200 ? `<div class="mut">… a ďalšie: ${ndL.length - 200}</div>` : ''}`;
+    const err = gdprErr || (isRec(g.lastErr) ? strOf(g.lastErr.code) : '');
+    const last = !test && typeof g.prevAt === 'number' ? stampTxt(g.prevAt) : P ? stampTxt(P.at) + ' (len v tomto okne)' : '';
+    const body = `
+        <p class="hint" style="margin:0 0 8px">Osobné údaje rezervácií (mená, telefóny, e-maily, poznámky) sa po 12 mesiacoch anonymizujú. Štatistiky ostanú.</p>
+        ${test ? '<div class="info" style="margin-bottom:8px">🧪 Testovacia kópia – len náhľad, nič sa nezapisuje.</div>' : ''}
+        ${!N ? `<p class="hint" style="margin:0">${gdprBusy ? '⏳ Počítam náhľad…' : 'Náhľad ešte nebežal – spustí sa sám raz denne, keď otvoríš Rezervácie.'}</p>` : `<div class="info gdpr">
+          <div>Hranica: všetko staršie ako <b>${dmy(cut)}</b></div>
+          ${envRow('🟢', 'Ostré', 'l')}${envRow('🧪', 'Test', 't')}
+          <div>📜 <b>História stolov:</b> ${num('ql') + num('qx')}</div>
+          ${num('lx') + num('tx') ? `<div>⚠ <b>Poškodené rezervácie (zmažú sa celé):</b> ${num('lx') + num('tx')}</div>` : ''}
+          ${num('nd') ? `<div>❔ <b>Bez dátumu (samy sa nezmažú):</b> ${num('nd')} <button class="btn ghost sm" onclick="gdprNdShow()">${gdprNdOpen ? 'Skryť' : 'Zobraziť'}</button>${ndHtml}</div>` : ''}
+          ${num('sk') ? `<div>⚠ Odkazy so zlým kľúčom: ${num('sk')} – zmazať sa dajú len ručne v konzole Firebase.</div>` : ''}
+          ${P && P.qOld ? `<div>🪑 Stoly v poradí staršie ako 12 mesiacov: ${P.qOld} – vyrieš v Objednávkach</div>` : ''}
+          ${last ? `<div class="mut" style="font-size:13px">Posledný náhľad: ${esc(last)}</div>` : ''}
+        </div>`}
+        <p class="hint" style="margin:8px 0 0">Zatiaľ len náhľad – nič sa nemení. Platby v Objednávkach (aj meno čašníka) sa mažú samy po 63 dňoch.</p>
+        ${err ? `<div class="issues" style="margin-top:8px">⚠ Posledný beh: ${esc(hasOwn(GDPR_ERR, err) ? GDPR_ERR[err] : err)}</div>` : ''}
+        <div class="acts" style="margin-top:8px"><button class="btn sm"${gdprBusy || !srvKnown() || gdprCfg === undefined ? ' disabled' : ''} onclick="gdprRun(true)">${gdprBusy ? '⏳ Počítam…' : !srvKnown() ? 'Čakám na čas servera…' : '🛡 Spustiť teraz'}</button></div>`;
+    return secHtml('gdpr', '🛡', 'Ochrana osobných údajov', 'náhľad' + (gdprBusy ? ' · ⏳' : ''), body);
+  }
   try {
     firebase.initializeApp({
       apiKey: "AIzaSyB-2HeoePKrcsdawvI1LCOTQ6vWjibItpU",
@@ -3459,6 +3788,12 @@
       messagingSenderId: "251580957782",
       appId: "1:251580957782:web:801f838e4cd65abb4027f7"
     });
+    // 🕒 (2026-12-22, C6) čas servera: offset z Firebase (nie hodiny zariadenia) – pre GDPR a upratovanie kontaktov
+    firebase.database().ref('.info/serverTimeOffset').on('value', s => { const v = s.val(); if (typeof v === 'number') setServerOffset(v); });
+    firebase.database().ref('.info/connected').on('value', s => { netOk = !!s.val();
+      if (netOk && serverOffset === null && lastOffset !== null) setTimeout(() => { if (netOk && serverOffset === null) setServerOffset(lastOffset); }, 1000);
+      if (netOk) gdprSoon(); });
+    setInterval(checkClock, 5000);
     // ⚡ (2026-11-26) bez Google iframe pri štarte: Auth ho na mobiloch a v Safari pri každom otvorení najprv načítaval
     // (apis.google.com + __/auth/iframe, namerané 1,2–1,9 s) kvôli prihláseniu cez Google okno, ktoré appka nepoužíva.
     // Musí byť hneď za prvým firebase.auth(); viazané na SDK 10.13.2. Pri prihlásení cez Google/popup zmazať.

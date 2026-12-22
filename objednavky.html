@@ -258,11 +258,12 @@ body:has(.login:not(.hide)){overflow:hidden}
 try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vyplaty(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/.test(location.hash)) {
   document.documentElement.classList.add('vy-alone'); document.getElementById('title').textContent = '💰 Výplaty'; document.title = '💰 Výplaty'; } } catch (e) {}
 </script>
+<div id="mgrBanner" hidden style="margin:8px 12px 0"></div>
 <main id="app"></main>
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-08b</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-22</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -270,9 +271,9 @@ try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vy
     <h2 style="margin-top:0">Kto si?</h2>
     <p class="muted" style="font-size:13px;margin:0 0 8px">Vyber sa zo zoznamu a zadaj svoj kód (rovnaký, aký máš aj vo Smenách).</p>
     <select id="gateName"></select>
-    <input id="gatePin" type="text" class="pinmask" name="cp-gate-code" inputmode="numeric" placeholder="Tvoj kód" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" onkeydown="if(event.key==='Enter')confirmGateLogin()">
+    <input id="gatePin" type="text" class="pinmask" name="cp-gate-code" inputmode="numeric" maxlength="8" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="Tvoj kód" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" onkeydown="if(event.key==='Enter')confirmGateLogin()">
     <div id="gateErr" style="color:var(--warn);min-height:20px"></div>
-    <button class="btn" onclick="confirmGateLogin()">Pokračovať</button>
+    <button class="btn" id="gateBtn" onclick="confirmGateLogin()">Pokračovať</button>
     <p style="text-align:center;margin-top:14px"><a href="#" onclick="wantManagerLogin=true;render();return false" style="font-size:13px">Prihlásiť ako vedúci</a></p>
   </div>
 </div>
@@ -433,9 +434,345 @@ let uzavierkaUnlocked = false;   // niekto iný ako vedúci si toto zariadenie o
 let serverOffset = null;   // o koľko ms je server napred pred hodinami zariadenia; null = ešte neznáme (kým sa zariadenie nepripojí, platia jeho hodiny)
 let lastOffset = null, offsetBase = 0;   // posledná nameraná hodnota a Date.now() - performance.now() v čase merania
 const clockDrift = () => Date.now() - performance.now() - offsetBase;   // o koľko sa hodiny pohli od merania
+// ----- 🔒 V1 mzdy (C1): napojenie spoločných funkcií na Objednávky -----
+let netSeen = false;             // prišla prvá správa .info/connected (dovtedy nevieme, či je internet)
+const netOnline = () => netSeen && isOnline;
+const srvNow = () => Date.now() + (serverOffset || 0);
+let mgrAuthNow = false;          // prihlásený účet V (aj v 👁 pohľade „ako čašník“, kde isManager = false)
+let reloadOnNet = false, loginBusy = false;
+const mzList = () => S.employees, mzPaint = () => safeRender(), mzToast = (m, ms) => toast(m, ms), mzIsV = () => isManager;
+const mzLive = () => live.employees !== null, mzAsk = false;   // (C4) Objednávky ochranu nezapínajú, len opravujú (1.11.1)
+let clockReconnectPending = false;   // (C4, S5) zlé hodiny počas presunu do trezoru: znova pripojiť až po ňom
+const mzAfterVault = () => { if (clockReconnectPending) { clockReconnectPending = false; db.goOffline(); db.goOnline(); } };
+const mzDraft = () => cart.length || flying.size || qForm.name || qForm.time || qForm.note || qfS.name || qfS.table || qfS.time || Object.keys(stPick).length || finishSessionId;
+function mzReloadTry() { if (reloadOnNet && netOnline() && !pageBusy() && !mzDraft() && !mgrAuthNow) location.reload(); }   // po odhlásení V (1.10)
+function mzReloadSoon() { reloadOnNet = true; mzReloadTry(); }
+setInterval(mzReloadTry, 2000);
+// ===== 🔒 V1 mzdy: spoločné funkcie kódov – rovnaká kópia v objednavky.html, smeny.html a index.html (SPEC-MZDY 1.1–1.4) =====
+// Kód sa nikde neukladá, neloguje ani nevypisuje (1.10). Značka v zozname = kód je v trezore mgr/emp a overí ho orákulum mgr/try (1.3).
+const mzDb = () => firebase.database();
+const isMarker = c => typeof c === 'string' && /^-[A-Za-z0-9]{20,40}$/.test(c);
+const isPushId = s => typeof s === 'string' && /^-[A-Za-z0-9_-]{19}$/.test(s);
+function newMarker() {           // 24 náhodných znakov, pre každého zamestnanca iná
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', b = new Uint8Array(24);
+  crypto.getRandomValues(b); return '-' + Array.from(b, x => A[x % 62]).join('');
+}
+const isPermErr = e => String((e && (e.code || e.message)) || '').toUpperCase().includes('PERMISSION');
+const TIMEOUT = {};
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(TIMEOUT), ms))]);
+let codeLimitUntil = 0;          // čas servera, odkedy sa meno s 10 zlými pokusmi znova prihlási (len pre text hlášky)
+async function codeOracle(id, typed) {   // zariadenie (nie V): zapíše pokus do mgr/try/{id}, pravidlá pustia s/ok len pri správnom kóde (1.3)
+  if (!netOnline()) return 'offline';
+  const TS = firebase.database.ServerValue.TIMESTAMP;
+  const end = Date.now() + 15000;
+  const lim = () => Math.max(1, Math.min(8000, end - Date.now()));
+  const ref = mzDb().ref('mgr/try/' + id), sRef = ref.child('s');
+  const read = () => withTimeout(sRef.once('value'), lim()).then(x => x.val());
+  const plans = s => {
+    const fresh = { n: 1, w: TS };
+    if (!s || typeof s.w !== 'number') return [fresh];
+    const cont = { n: (Number(s.n) || 0) + (s.ok === true ? 0 : 1), w: s.w };
+    return srvNow() < s.w + 864e5 ? [cont, fresh] : [fresh, cont];
+  };
+  let done = false, over = false, t0 = 0;
+  try {
+    let s = await read(), todo = plans(s), writes = 0;
+    while (todo.length && writes < 3 && !done) {
+      if (end - Date.now() < 500) return 'slow';
+      const p = todo.shift();
+      if (p.n > 10) { over = true; codeLimitUntil = s.w + 864e5; continue; }
+      writes++; t0 = Date.now();
+      try { await withTimeout(ref.set({ c: typed, s: { t: TS, n: p.n, w: p.w } }), lim()); done = true; }
+      catch (e) {
+        if (e === TIMEOUT) return 'slow';
+        if (!isPermErr(e)) return 'err';
+        const s2 = await read();
+        if (JSON.stringify(s2) !== JSON.stringify(s)) { s = s2; todo = plans(s); }
+      }
+    }
+  } catch (e) { return e === TIMEOUT ? 'slow' : 'err'; }
+  if (!done) return over ? 'limit' : 'err';
+  if (end - Date.now() < 500) return 'slow';
+  try { await withTimeout(sRef.child('ok').set(true), lim()); return 'ok'; }
+  catch (e) { return e === TIMEOUT ? 'slow' : !isPermErr(e) ? 'err' : (Date.now() - t0 > 8000 ? 'slow' : 'bad'); }
+}
+async function checkEmpCode(e, typed) {   // ok | bad | nocode | format | limit | offline | slow | err (1.2, 1.4)
+  typed = String(typed == null ? '' : typed).trim();
+  const c = e ? e.code : undefined;
+  if (c === undefined || c === null || String(c).trim() === '') return 'nocode';
+  if (!isMarker(c)) return String(c) === typed ? 'ok' : 'bad';      // starý režim – presne ako doteraz
+  if (!isPushId(e.id)) return 'err';
+  if (!/^[0-9]{4,8}$/.test(typed)) return 'format';
+  if (mgrAuthNow) {                                                  // V: lokálne voči mgr/emp/{id}/code
+    let real = mgrSec.st === 'ok' && mgrSec.emp ? (mgrSec.emp[e.id] || {}).code : undefined;
+    if (real === undefined) {
+      if (!netOnline()) return 'offline';
+      try { real = (await withTimeout(mzDb().ref('mgr/emp/' + e.id + '/code').once('value'), 8000)).val(); }
+      catch (x) { return x === TIMEOUT ? 'slow' : 'err'; }
+    }
+    return real == null ? 'nocode' : String(real) === typed ? 'ok' : 'bad';
+  }
+  return codeOracle(e.id, typed);
+}
+const MZ_DAYS = ['ne', 'po', 'ut', 'st', 'št', 'pi', 'so'];
+function srvClock(t, day) {      // čas servera → „16:05 (ut 16. 12.)“; day = aj skratka dňa (bez nej „16:05 (16. 12.)“)
+  const d = new Date(t - (srvNow() - Date.now())), p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ' (' + (day ? MZ_DAYS[d.getDay()] + ' ' : '') + d.getDate() + '. ' + (d.getMonth() + 1) + '.)';
+}
+function codeMsg(r) {
+  switch (r) {
+    case 'bad': return 'Nesprávny kód.';
+    case 'nocode': return 'Nemáš pridelený kód – ozvi sa vedúcemu.';
+    case 'format': return 'Kód má 4 až 8 číslic.';
+    case 'limit': return 'Príliš veľa nesprávnych pokusov pre toto meno. ' + (codeLimitUntil ? 'Prihlásiť sa dá znova o ' + srvClock(codeLimitUntil, true) + ', alebo nech vedúci pokusy vynuluje.' : 'Skús neskôr, alebo nech vedúci pokusy vynuluje.');
+    case 'offline': return 'Na prihlásenie kódom treba internet – skús znova, keď sa pripojíš.';
+    case 'slow': return 'Pomalé spojenie – skús znova.';
+    default: return 'Prihlásenie sa nepodarilo. Ak sa to opakuje, ozvi sa vedúcemu (možno nemáš pridelený kód).';
+  }
+}
+// ===== koniec spoločných funkcií kódov =====
+// ===== 🔒 V1 mzdy: trezor kódov a sadzieb u vedúceho – rovnaká kópia v objednavky.html a smeny.html (SPEC-MZDY 1.2) =====
+let rulesMzdy = null;                      // null = nevieme, true = D1 je zverejnené, false = nie je
+function probeMzdy() {
+  let p; try { p = mzDb().ref('rv/mzdy1').once('value'); } catch (e) { return Promise.resolve(); }   // Firebase ešte nie je (napr. Smeny z kópie)
+  return p
+    .then(() => { rulesMzdy = true;
+                  if (mgrAuthNow && mgrSec.st === 'denied') { detachMgr(); attachMgr(); } },   // pravidlá zverejnené po 'denied' → pripojiť znova
+          e => { if (isPermErr(e)) rulesMzdy = false; })                                     // chyba siete stav nemení
+    .then(() => { mgrSec.ver++; mzPaint(); vaultSoon('probe'); });          // (C4) po zverejnení pravidiel sa ochrana zapne/opraví bez obnovenia stránky
+}
+let mgrSec = { st: 'none', emp: null, try: null, state: null, ver: 0 };   // st: none | wait | ok | denied; len v pamäti (1.10)
+let mgrRefs = [], mgrGot = {}, trySig = '', tryTimer = null;
+function attachMgr() {                   // volať pri každej zmene auth
+  if (!mgrAuthNow) return detachMgr();
+  if (mgrSec.st !== 'none') return;
+  mgrSec.st = 'wait'; mgrGot = {};
+  const deny = () => { detachMgr(); mgrSec.st = 'denied'; mzPaint(); };   // ktorýkoľvek odber zamietnutý
+  const sub = (key, cb) => { const r = mzDb().ref('mgr/' + key); r.on('value', cb, deny); mgrRefs.push(r); };
+  const main = (key, val) => { mgrSec[key] = val; mgrGot[key] = true;
+    if (mgrGot.emp && mgrGot.state) { mgrSec.st = 'ok'; mgrSec.ver++; vaultSoon('mgr'); mzPaint(); } };
+  sub('emp',   s => main('emp', s.val() || {}));                          // kódy a sadzby
+  sub('state', s => main('state', s.val() || null));                      // v, migr, fix, off, codeAt, wageAt
+  sub('try',   s => { mgrSec.try = s.val() || {}; trySoon(); });          // pokusy: bez ver++ a bez vaultSoon
+}
+function trySoon() { if (tryTimer) return; tryTimer = setTimeout(() => { tryTimer = null;   // každý pokus na tablete mení mgr/try: prekresliť najviac raz za 2 s, ale vždy do 2 s (aj keď pokusy chodia bez prestávky)
+  const sig = trySigOf(); if (sig !== trySig) { trySig = sig; mzPaint(); } }, 2000); }
+const trySigOf = () => Object.keys(mgrSec.try || {}).map(id => { const t = tryInfo(id); return t ? id + ':' + t.fails + ':' + t.until + ':' + t.blocked : ''; }).join('|');
+function detachMgr() { mgrRefs.forEach(r => r.off()); mgrRefs = []; mgrGot = {}; clearTimeout(tryTimer); tryTimer = null; trySig = '';
+  mgrSec = { st: 'none', emp: null, try: null, state: null, ver: mgrSec.ver + 1 }; }
+function tryInfo(id) {                   // len V: stav pokusov jedného človeka pre ⚙ 🔒 a banner (1.8)
+  const s = mgrSec.try && mgrSec.try[id] && mgrSec.try[id].s;
+  if (!s || typeof s.w !== 'number' || srvNow() >= s.w + 864e5) return null;   // bez pokusov alebo okno uplynulo
+  const n = Number(s.n) || 0, ok = s.ok === true;
+  return { fails: n - (ok ? 1 : 0), last: s.t, until: s.w + 864e5, blocked: n >= 10 && !ok };
+}
+const listVault = () => (mzList() || []).some(e => e && isMarker(e.code));
+const vaultOn   = () => rulesMzdy === true && mgrSec.st === 'ok' && !!mgrSec.state && mgrSec.state.v === 1 && !mgrSec.state.off;
+const vaultWanted = e => listVault() || vaultOn() || !!(e && isMarker(e.code));   // podľa dát: zápis kódu a sadzby patrí do trezoru; vaultOn = ochrana je zapnutá, ale značku zatiaľ nemá nikto (P6)
+function vaultWriteBlock() {             // '' = do trezoru sa dá zapísať; inak text toastu
+  if (mgrSec.st === 'ok') return '';
+  return mgrSec.st === 'denied' ? '⚠ Pravidlá Firebase nepustia zápis kódov a sadzieb – pozri návod alebo obnov stránku.'
+                                : '⏳ Kódy a sadzby sa ešte načítavajú – skús o chvíľu.';
+}
+const wageReady = () => mgrSec.st === 'ok' || !listVault();
+function wageOf(e) {                     // jediný zdroj sadzby pre všetky výpočty
+  if (!e) return 0;
+  if (e.wage !== undefined && e.wage !== null) return e.wage || 0;          // starý režim, pred opravou – ako dnes (e.wage || 0)
+  if (!listVault() && !vaultOn()) return 0;                                 // starý režim alebo po rollbacku: trezor sa neberie (P6)
+  const s = e.id && mgrSec.emp && mgrSec.emp[e.id];
+  return (s && s.wage) || 0;
+}
+setInterval(() => { if (mgrAuthNow) probeMzdy(); }, 6e5);   // sonda každých 10 minút, kým je prihlásený V
+const mzEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function mgrBannerHtml() {               // varovanie o pravidlách a zablokované prihlásenia (1.2)
+  let h = '';
+  if (mgrAuthNow && listVault() && (rulesMzdy === false || mgrSec.st === 'denied'))
+    h += '<div style="background:#c62828;color:#fff;font-weight:700;padding:10px 12px;border-radius:8px;margin-bottom:6px">⚠ Pravidlá Firebase nepodporujú prihlásenie kódom – zamestnanci sa neprihlásia. Zverejni znova pravidlá krok 1 podľa návodu – kódy a sadzby sa nestratili.</div>';
+  if (mzIsV() && mgrSec.st === 'ok') {
+    const list = mzList() || [];
+    Object.keys(mgrSec.try || {}).forEach(id => {
+      if (!isPushId(id)) return;
+      const e = list.find(x => x && x.id === id), t = e && tryInfo(id);
+      if (!t) return;
+      if (t.blocked) h += '<div style="background:#5d4037;color:#fff;padding:8px 12px;border-radius:8px;margin-bottom:6px">🔒 ' + mzEsc(e.name) + ' má zablokované prihlásenie do ' + srvClock(t.until, false) + ' – <button onclick="mzResetTry(\'' + id + '\')" style="background:#fff;color:#5d4037;border:0;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer">Vynulovať pokusy</button></div>';
+      else if (t.fails >= 5) h += '<div style="color:#9aa0a6;font-size:13px;margin-bottom:6px">' + mzEsc(e.name) + ': ' + t.fails + ' zlých pokusov za 24 h</div>';
+    });
+  }
+  return h + vaultBannerHtml();          // (C4) presun zlyhal, rovnaké mená, iná hodnota v zozname
+}
+function mzResetTry(id) {
+  if (!isPushId(id)) return;
+  const e = (mzList() || []).find(x => x && x.id === id), n = e ? e.name : '';
+  mzDb().ref('mgr/try/' + id).remove()
+    .then(() => mzToast('Pokusy vynulované – ' + n + ' sa môže prihlásiť'), () => mzToast('⚠ Pokusy sa nepodarilo vynulovať – skús znova.'));
+}
+function paintMgrBanner() {
+  const el = document.getElementById('mgrBanner'); if (!el) return;
+  const h = mgrBannerHtml();
+  if (el.dataset.h === h) return;
+  el.dataset.h = h; el.innerHTML = h; el.hidden = !h;
+}
+// ----- (C4) presun kódov a sadzieb do trezoru, oprava po starých appkách (SPEC-MZDY 1.11) -----
+const toWage = x => typeof x === 'number' ? x : Number(String(x).trim().replace(',', '.'));
+function vaultPlan(L0, V0, idByName, ST0) {               // čo presunúť do trezoru – oprava, zapnutie (1.11.2) aj zálohy v3 (1.9); ST0 = mgr/state (S6: codeAt, wageAt)
+  const CA = (ST0 && ST0.codeAt) || {}, WA = (ST0 && ST0.wageAt) || {};
+  const plan = { mgr: {}, ids: {}, noCode: [], dropped: [], badWage: [], dupNames: [], orphans: [],
+                 stale: [], staleCode: {}, staleWage: {}, todo: false };
+  const seen = new Set(), names = new Set();
+  for (const k of Object.keys(L0 || {})) {
+    const e = L0[k]; if (!e || typeof e !== 'object') continue;
+    if (names.has(e.name)) plan.dupNames.push(e.name); names.add(e.name);
+    const id0 = isPushId(e.id) ? e.id : (idByName && idByName[e.name]), id = id0 && !seen.has(id0) ? id0 : mzDb().ref('employees/list').push().key;   // P12: rovnaké id druhýkrát → nové
+    if (id !== e.id) { plan.ids[k] = { id, name: e.name, old: e.id }; plan.todo = true; }
+    seen.add(id);
+    const sec = V0[id] || {};
+    if (!isMarker(e.code)) {
+      const c = e.code == null ? '' : String(e.code).trim();
+      if (e.code !== undefined) plan.todo = true;
+      if (/^[0-9]{4,8}$/.test(c)) {
+        if (sec.code === c) {}                                                     // už je v trezore
+        else if (CA[id] && sec.code) { plan.staleCode[id] = c; plan.stale.push({ name: e.name, what: 'code' }); }   // S6
+        else { plan.mgr[`mgr/emp/${id}/code`] = c; plan.mgr[`mgr/try/${id}`] = null; }
+      } else { if (c) plan.dropped.push(e.name); if (!sec.code) plan.noCode.push(e.name); }   // dropped = neplatný kód sa zmaže
+    } else if (!sec.code) plan.noCode.push(e.name);
+    if (e.wage !== undefined && e.wage !== null) {
+      plan.todo = true;
+      const w = e.wage === '' ? undefined : toWage(e.wage);                       // undefined = bez sadzby
+      if (w !== undefined && !(isFinite(w) && w >= 0 && w <= 1000)) plan.badWage.push(e.name);
+      else if (w === sec.wage) {}                                                  // už je v trezore
+      else if (WA[id]) { plan.staleWage[id] = e.wage; plan.stale.push({ name: e.name, what: 'wage', list: w, vault: sec.wage }); }   // S6
+      else plan.mgr[`mgr/emp/${id}/wage`] = w === undefined ? null : w;
+    }
+  }
+  plan.orphans = Object.keys(V0).filter(id => !seen.has(id));
+  plan.orphans.forEach(id => { plan.mgr[`mgr/emp/${id}`] = null; plan.mgr[`mgr/try/${id}`] = null;
+    if (CA[id]) plan.mgr[`mgr/state/codeAt/${id}`] = null; if (WA[id]) plan.mgr[`mgr/state/wageAt/${id}`] = null; });
+  return plan;
+}
+function listToVault(cur, plan, V1) {    // transakcia zoznamu (1.11.5): kód → značka, sadzba preč; čokoľvek nesedí s trezorom → undefined = zrušiť a naplánovať znova
+  if (cur == null) return cur;
+  const out = Array.isArray(cur) ? cur.slice() : Object.assign({}, cur);
+  for (const k of Object.keys(out)) {
+    const e = out[k]; if (!e || typeof e !== 'object') continue;
+    const n = Object.assign({}, e), p = plan.ids[k];
+    const id = p && p.name === n.name && (!isPushId(n.id) || n.id === p.old) ? p.id : (isPushId(n.id) ? n.id : null);
+    if (!id) return;
+    n.id = id;
+    const sec = V1[id] || {};
+    if (!isMarker(n.code)) {
+      const c = n.code == null ? '' : String(n.code).trim();
+      if (c && sec.code === c) n.code = newMarker();
+      else if (!/^[0-9]{4,8}$/.test(c)) delete n.code;
+      else if (plan.staleCode[id] === c) n.code = newMarker();
+      else return;
+    }
+    if (n.wage !== undefined) {
+      const w = n.wage === '' || n.wage === null ? null : toWage(n.wage);
+      const ok = w === null ? sec.wage === undefined : (!(isFinite(w) && w >= 0 && w <= 1000) || sec.wage === w);
+      if (!ok && !(id in plan.staleWage && plan.staleWage[id] === n.wage)) return;
+      delete n.wage;
+    }
+    out[k] = n;
+  }
+  return out;
+}
+let vaultBusy = false, vaultFails = 0, vaultLast = 0, vaultT = null, vaultAsked = false, vaultStale = null;
+const vaultCanRun = () => mgrAuthNow && mzIsV() && netOnline() && mzLive() && rulesMzdy === true && mgrSec.st === 'ok' && !vaultBusy && vaultFails < 3;
+function vaultWhyNot() {                 // prečo sa ochrana teraz nedá zapnúť (K1), v tomto poradí
+  if (!netOnline()) return 'Bez internetu sa ochrana zapnúť nedá.';
+  if (rulesMzdy !== true) return 'Pravidlá Firebase ešte nie sú zverejnené (krok 1 v návode).';
+  if (mgrSec.st === 'denied') return 'Pravidlá sa práve zmenili – o chvíľu to skús znova, prípadne obnov stránku.';
+  if (mgrSec.st !== 'ok') return '⏳ Ešte sa načítava – skús o chvíľu.';
+  if (vaultBusy) return '⏳ Presun práve prebieha…';
+  if (vaultFails >= 3) return 'Presun 3× zlyhal – obnov stránku.';
+  return '⏳ Ešte sa načítava – skús o chvíľu.';
+}
+function vaultSoon() {                   // najviac raz za 2 s, ale vždy do 2 s (ako trySoon – Objednávky prekresľujú bez prestávky, debounce by nevystrelil)
+  if (vaultT) return;
+  vaultT = setTimeout(() => { vaultT = null; vaultTick().catch(() => {}); }, 2000);
+}
+function vaultTick() {                   // Smeny v S2: raz za reláciu otázka na zapnutie; inak oprava (len keď je ochrana zapnutá)
+  const st = mgrSec.state || {};
+  if (mzAsk && !vaultAsked && vaultCanRun() && !st.off && st.v !== 1 && !listVault()) { vaultAsked = true; return empVaultSync(true); }
+  return empVaultSync(false);
+}
+function vaultConfirmText(plan, n) {     // otázka pred zapnutím (1.11.3)
+  const u = a => [...new Set(a)].join(', ');
+  let t = '🔒 Zapnúť ochranu kódov a sadzieb?\n\n' +
+    'Prihlasovacie kódy a hodinové sadzby ' + (n === 1 ? '1 zamestnanca' : n + ' zamestnancov') + ' sa presunú tam, kam vidí len vedúci. ' +
+    'Kódy ostávajú rovnaké – zamestnanci sa prihlasujú ako doteraz. ' +
+    'Tablety a mobily ich už neprečítajú; kód pri prihlásení overí Firebase (treba internet). ' +
+    'Pri výpadku internetu sa na tabletoch nedá prihlásiť ani vystriedať kódom; kto je prihlásený, ostáva prihlásený.\n\n' +
+    'Po zapnutí obnov stránku (Úvod, Smeny, Objednávky) na všetkých tabletoch a mobiloch. ' +
+    'Staré otvorené stránky píšu „Nesprávny kód“ aj pri správnom kóde a vedúcemu by ukazovali hodinovky 0 € – stačí ich obnoviť. ' +
+    'Povedz to aj zamestnancom pre ich mobily.';
+  if (plan.noCode.length || plan.badWage.length) t += '\n';
+  if (plan.noCode.length) t += '\nBez platného kódu (neprihlásia sa, kým im nedáš 🔑 Nový kód): ' + u(plan.noCode);
+  if (plan.badWage.length) t += '\nNeplatná sadzba (nastav ju znova v Objednávkach → Nastavenia): ' + u(plan.badWage);
+  return t + '\n\nPotom môžeš v ⚙ → 🔒 dať všetkým nové kódy (odporúčané, nie povinné).\nVrátiť sa to dá v Smenách → ⚙ → 🔒 Kódy a sadzby.';
+}
+async function empVaultSync(first, reenable) {   // (1.11.2) first = zapnutie s otázkou (len Smeny), reenable = 🔒 znova po ↩; inak oprava
+  if (!vaultCanRun()) { if (first) mzToast(vaultWhyNot(), 4000); return; }
+  const st = mgrSec.state || {};
+  if (st.off && !reenable) return;
+  const on = !st.off && (st.v === 1 || listVault());
+  if (!on && !first) return;                                  // ochrana nie je zapnutá – bez otázky sa nič nepresúva
+  if (!first && Date.now() - vaultLast < 60000) return vaultSoon();   // oprava najviac raz za minútu
+  const D = mzDb(), TS = firebase.database.ServerValue.TIMESTAMP, get = p => withTimeout(D.ref(p).once('value'), 15000).then(s => s.val());
+  vaultBusy = true; vaultLast = Date.now();
+  try {
+    const ST0 = (await get('mgr/state')) || {}, V0 = (await get('mgr/emp')) || {}, L0 = await get('employees/list');   // trezor pred zoznamom (1.11.8)
+    const plan = vaultPlan(L0, V0, null, reenable ? {} : ST0);
+    if (on && !plan.todo && !plan.orphans.length) {           // nie je čo opraviť (po páde pred zápisom stavu ho len dopíše)
+      if (ST0.v !== 1) await withTimeout(D.ref('mgr/state').update({ v: 1, migr: ST0.migr || TS, fix: TS }), 15000);
+      vaultFails = 0;
+      if (first) mzToast('🔒 Ochrana kódov a sadzieb už je zapnutá.');
+      return;
+    }
+    if (first && !confirm(vaultConfirmText(plan, Object.values(L0 || {}).filter(e => e && typeof e === 'object').length))) return;
+    if (reenable) await withTimeout(D.ref('mgr/state').update({ off: null, codeAt: null, wageAt: null }), 15000);
+    if (Object.keys(plan.mgr).length) await withTimeout(D.ref().update(plan.mgr), 15000);   // jeden zápis, len cesty mgr/… (1.11.4)
+    const V1 = (await get('mgr/emp')) || {};
+    const res = await D.ref('employees/list').transaction(cur => listToVault(cur, plan, V1), undefined, false);   // bez časového limitu, opakovateľná
+    if (!res.committed) throw new Error('list-aborted');
+    await withTimeout(D.ref('mgr/state').update({ v: 1, migr: ST0.migr || TS, fix: TS }), 15000);
+    vaultFails = 0;
+    if (first) mzToast('🔒 Ochrana kódov a sadzieb je zapnutá. Obnov stránku na všetkých tabletoch a mobiloch.', 6000);
+    else if (plan.dropped.length) mzToast('Bez platného kódu: ' + plan.dropped.join(', ') + ' – daj 🔑 Nový kód', 6000);
+    if (plan.stale.length) showVaultStaleNote(plan.stale);
+  } catch (e) {
+    if (first) mzToast('⚠ Zapnutie ochrany sa nepodarilo – skús znova.', 4000);
+    if (++vaultFails >= 3) showVaultFailBanner(); else vaultSoon();
+  } finally { vaultBusy = false; mzAfterVault(); }
+}
+function showVaultStaleNote(stale) { vaultStale = stale; mzPaint(); }   // S6: v zozname bola iná hodnota než v trezore – platí trezor
+function mzStaleOff() { vaultStale = null; mzPaint(); }
+function showVaultFailBanner() { mzPaint(); }                          // banner podľa vaultFails ≥ 3 (do obnovenia stránky)
+function vaultBannerHtml() {             // len V (do #mgrBanner)
+  if (!mzIsV()) return '';
+  const box = (bg, t, at) => '<div ' + (at || '') + 'style="background:' + bg + ';color:#fff;font-weight:700;padding:10px 12px;border-radius:8px;margin-bottom:6px' + (at ? ';cursor:pointer' : '') + '">' + t + '</div>';
+  let h = '';
+  if (vaultFails >= 3) h += box('#c62828', '⚠ Kódy a sadzby sa nepodarilo presunúť do trezoru – obnov stránku. Ak sa to opakuje, ozvi sa správcovi appky.');
+  if (listVault() || vaultOn()) {
+    const seen = new Set(), dup = new Set();
+    (mzList() || []).forEach(e => { if (!e || typeof e !== 'object' || !e.name) return; if (seen.has(e.name)) dup.add(e.name); seen.add(e.name); });
+    if (dup.size) h += box('#ef6c00', '⚠ Dvaja zamestnanci s rovnakým menom: ' + mzEsc([...dup].join(', ')) + ' – premenuj jedného v Smenách.');
+  }
+  if (vaultStale && vaultStale.length) {
+    const eur = w => String(w).replace('.', ',') + ' €/h';
+    const t = vaultStale.map(x => x.what === 'wage'
+      ? x.name + ': ' + (typeof x.vault === 'number' ? 'sadzba ' + eur(x.vault) : 'bez sadzby') + ' (v zozname ' + (typeof x.list === 'number' ? 'bolo ' + eur(x.list) : 'bez sadzby') + ')'
+      : x.name + ': kód (vidíš ho v Smenách)');
+    h += box('#ef6c00', '⚠ Pri ' + mzEsc([...new Set(vaultStale.map(x => x.name))].join(', ')) + ' bola v zozname iná hodnota, než akú si nastavil v novej appke (stará otvorená stránka alebo stará záloha). ' +
+      'Platí hodnota z trezoru: ' + mzEsc(t.join('; ')) + '. Ak bola správna hodnota zo zoznamu, nastav ju znova v novej appke. <u>Zavrieť</u>', 'onclick="mzStaleOff()" ');
+  }
+  return h;
+}
+// ===== koniec trezoru kódov a sadzieb =====
 function checkClock() {
   if (serverOffset === null || Math.abs(clockDrift()) < 30e3) return;
   serverOffset = null; showClockBar();
+  if (vaultBusy) { clockReconnectPending = true; return; }   // (C4, S5) presun do trezoru beží – pripojiť znova až po ňom (mzAfterVault)
   setTimeout(() => { db.goOffline(); db.goOnline(); }, 0);
 }
 const now = () => {
@@ -1654,7 +1991,7 @@ const NORM = {
   // (bod 4) čas rezervácie / zápisu, z ktorého nie je dátum (text, obrovské číslo), = bez času – inak by rezervácia nebola v žiadnom dni,
   // ⌛ by ju nikdy neupratal a len by sa rátala v „Na ďalšie dni“ (legitímny čas je vždy číslo)
   queue: (v, id) => { const o = fixF(recId(v, id), Q_T, Q_N); ['reserveAt', 'createdAt'].forEach(k => { if (o[k] !== undefined && !(typeof o[k] === 'number' && Math.abs(o[k]) <= 8.64e15)) delete o[k]; }); return o; },
-  queueLog: (v, id) => { const o = fixF(recId(v, id), ['name', 'type', 'tableId', 'action', 'qid', 'seat'], ['createdAt', 'endedAt', 'restoredAt', 'people']); subRec(o, 'q', Q_T, Q_N); subRec(o, 'bk', ['p', 'st'], []); return o; },
+  queueLog: (v, id) => { const o = fixF(recId(v, id), ['name', 'type', 'tableId', 'action', 'qid', 'seat'], ['createdAt', 'endedAt', 'restoredAt', 'people', 'anon']); subRec(o, 'q', Q_T, Q_N); subRec(o, 'bk', ['p', 'st'], []); return o; },
   deletedLog: (v, id) => { const o = fixF(recId(v, id), ['tableName', 'items', 'status', 'day', 'by', 'cg'], ['no', 'total', 'deletedAt']); if (o.od !== undefined) { if (isRec(o.od)) o.od = normOrder(o.od); else delete o.od; } subRec(o, 'rs', ['by'], ['at']); return o; },
 };
 // doplnkové mapy meta/*: meno k stolu, 👤 zamestnanecký stôl, 🚫 vypredané, skrytý dočasný stôl, 💰 hodiny a trinkgeľ za deň
@@ -1954,6 +2291,7 @@ function tryRender() {
   onData({ tables: live.tables, menu: live.menu, orders: live.orders, categories: live.categories, employees: live.employees, access: live.access, queue: live.queue, attractions: live.attractions, sessions: live.sessions, queueLog: live.queueLog, board: live.board });
   optLiveCheck();   // (2026-12-04b, kontrola) otvorené okienko možností podľa nových otázok (vedúci ich práve zmenil)
   uzPinMigrate();   // 🔒 (bod 4) starý čitateľný PIN Uzávierky → hash (len vedúci, raz)
+  vaultSoon('render');   // 🔒 (C4) oprava kódov a sadzieb po zápise starej appky (len V, najviac raz za minútu)
   // (2026-12-03d) stôl z odkazu #stol/<id> (samostatná stránka 💰 Výplat) – až teraz sú stoly načítané
   if (pendTable) { const id = pendTable; pendTable = null; if (role === 'casnik' && S.tables.some(t => t.id === id)) openTable(id); else toast('Ten stôl už nie je v zozname stolov'); }
   checkClock();
@@ -2039,7 +2377,7 @@ function connect() {
   db.ref('.info/connected').on('value', s => {
     $('#conn').className = s.val() ? 'conn' : 'conn off'; $('#conn').textContent = s.val() ? '● online' : '● offline';
     // (2026-10-19) 🔴 veľký pás "Bez internetu" – keď spojenie vypadne na viac ako 4 s (krátke výpadky neruší)
-    isOnline = !!s.val(); clearTimeout(offlineTimer);
+    isOnline = !!s.val(); netSeen = true; clearTimeout(offlineTimer); mzReloadTry();
     if (isOnline) showOfflineBar(false);
     else offlineTimer = setTimeout(() => { if (!isOnline) showOfflineBar(true); }, 4000);
     if (flying.size) safeRender();   // (2026-11-30b) pás nad košíkom: „Odosiela sa…“ / „Čaká na internet…“
@@ -2056,6 +2394,9 @@ function connect() {
       try { await auth.signOut(); return; } catch (e) { user = null; }
     }
     const isMgrAuth = !!user && (user.email || '').toLowerCase() === MANAGER_EMAIL.toLowerCase();
+    const wasMgr = mgrAuthNow; mgrAuthNow = isMgrAuth; if (isMgrAuth) reloadOnNet = false;   // 🔒 V1 mzdy (C1, SPEC-MZDY 1.2, 1.10)
+    if (user) probeMzdy(); attachMgr();                                                     // bez V: attachMgr hneď zahodí trezor z pamäti
+    if (wasMgr && !isMgrAuth) { vyMemo = null; if (!vyAlone) mzReloadSoon(); }             // odhlásený V: obnoviť stránku (online, nič sa neukladá)
     // (2026-10-16) "👁 zobrazenie ako zamestnanec" z úvodnej stránky (cp_viewAs): vedúci sa správa ako čašník
     let va = ''; try { va = localStorage.getItem('cp_viewAs') || ''; } catch (e) {}
     if (!isMgrAuth && va) { try { ['cp_viewAs', 'cp_myname', 'waiter'].forEach(k => localStorage.removeItem(k)); } catch (e) {} va = ''; }   // režim 👁 bez vedúceho nesmie nechať cudzie meno
@@ -2143,8 +2484,8 @@ async function login(ev) {
 function logout() {
   // (2026-12-03d) samostatná stránka 💰 Výplat sa po odhlásení hneď nahradí bežnými Objednávkami (connect → navLeave) – nepotvrdené
   // zápisy (hodiny, trinkgeľ…) by sa stratili; najprv nech sa uložia (bežné Objednávky po odhlásení ostanú, zápisy dobehnú samy)
-  if (vyAlone && pageBusy()) return toast(isOnline ? '⏳ Ešte sa ukladá – odhlás sa o chvíľu' : '📴 Bez internetu – najprv sa pripoj, inak by sa neuložené zmeny stratili');
-  if (!confirm('Odhlásiť toto zariadenie?')) return;
+  if ((vyAlone || mgrAuthNow) && pageBusy()) return toast(isOnline ? '⏳ Ešte sa ukladá – odhlás sa o chvíľu' : '📴 Bez internetu – najprv sa pripoj, inak by sa neuložené zmeny stratili');
+  if (!confirm(listVault() && !netOnline() ? 'Bez internetu sa nikto nový neprihlási kódom – odhlásiť aj tak?' : 'Odhlásiť toto zariadenie?')) return;   // 🔒 V1 mzdy (1.4.1, 1.10: vyššie aj V pri ukladaní)
   store.set('waiter', '');
   // (2026-11-05) meno platí aj pre Úvod a Smeny; kód, meno v bráne ani heslo nesmú ostať pre ďalšieho človeka
   try { localStorage.removeItem('cp_myname'); } catch (e) {}
@@ -2644,7 +2985,7 @@ function listScrollRestore(root, s) {
 function render() {
   if (navLeaving || !authKnown) return;   // (2026-12-03d) odchod na inú stránku / ešte nevieme, kto je prihlásený – nič neprekresľovať
   const a = listScrollSave('#app'), c = listScrollSave('#cart');
-  renderMain();
+  renderMain(); paintMgrBanner();
   listScrollRestore('#app', a); listScrollRestore('#cart', c);
   // (2026-12-03c) ešte raz po prekreslení: počas neho sa môže zrušiť podobrazovka (prehľad zmazanej platby, zmazaný stôl) – stráž nesmie visieť
   syncNavHistory();
@@ -3266,7 +3607,7 @@ function renderQueue() {
       ${done.map(L => `<div class="line" style="align-items:center">
         <div class="n" style="cursor:pointer" onclick="toggleQInfo(${jsArg(L.id)})"><span class="muted">${fmtQTime(L.endedAt)}</span> ${L.action === 'served' ? '✓' : L.action === 'expired' ? '⌛' : '✕'} ${esc(L.name)}${queueTargetLabel(L.q || L) ? ` <small>· ${esc(queueTargetLabel(L.q || L))}</small>` : ''}${L.q ? ` <small>· na ${qWhen(L.q)}</small>` : ''}
           <small class="muted">${L.action === 'served' ? 'prišli' : L.action === 'expired' ? 'deň skončil – zmazalo sa samo' : 'zrušené'}</small>${qInfo(L.id, L.q || L)}</div>
-        ${L.action === 'expired' ? '' : `<button class="btn ghost" style="width:auto;padding:6px 10px" onclick="restoreQueue(${jsArg(L.id)})">↺ Vrátiť</button>`}</div>`).join('')}
+        ${L.action === 'expired' || L.anon ? '' : `<button class="btn ghost" style="width:auto;padding:6px 10px" onclick="restoreQueue(${jsArg(L.id)})">↺ Vrátiť</button>`}</div>`).join('')}
     </details>` : ''}
     <div class="card" style="margin-top:14px">
       <label class="muted" style="font-size:13px">Nová rezervácia</label>
@@ -3443,6 +3784,7 @@ function queueDoneOn(k) {
 async function restoreQueue(logId) {
   const L = S.queueLog.find(x => x.id === logId);
   if (!L || L.restoredAt) return;
+  if (L.anon) return toast('Tento záznam je anonymizovaný (GDPR) – vrátiť sa nedá.');   // 🛡 (2026-12-22, V1 C6)
   const rec = L.q && typeof L.q === 'object' ? { ...L.q }
     : { name: L.name, type: L.type || '', createdAt: L.createdAt || now(), ...(L.tableId ? { tableId: L.tableId } : {}), ...(L.seat ? { seat: L.seat } : {}), ...(L.people ? { people: L.people } : {}) };
   const okKey = x => typeof x === 'string' && /^[-\w]{1,40}$/.test(x);   // (bod 4) pôvodné id len ako obyčajný kľúč (žiadna iná cesta)
@@ -3450,7 +3792,7 @@ async function restoreQueue(logId) {
   // 🔗 (2026-11-26) spojené stoly sa pri „✓ Prišli“ odkliknú naraz → vrátia sa tiež naraz: ostatné nevrátené záznamy toho istého
   // odkliknutia (rovnaká grp, do 10 min – DELETE idú za sebou a pri slabom signáli sa časy rozídu), každý pod svojím pôvodným id
   const more = [];
-  if (L.action === 'served' && rec.join && rec.grp) S.queueLog.filter(x => x.id !== logId && !x.restoredAt && x.action === 'served' && x.q && typeof x.q === 'object' && x.q.grp === rec.grp
+  if (L.action === 'served' && rec.join && rec.grp) S.queueLog.filter(x => x.id !== logId && !x.restoredAt && !x.anon && x.action === 'served' && x.q && typeof x.q === 'object' && x.q.grp === rec.grp
     && okKey(x.qid) && x.qid !== qid && !S.queue.some(y => y.id === x.qid) && Math.abs((x.endedAt || 0) - (L.endedAt || 0)) < 10 * 60e3)
     .sort((a, b) => b.endedAt - a.endedAt).forEach(x => { if (!more.some(m => m.qid === x.qid)) more.push(x); });
   const recs = [{ id: qid, r: rec }, ...more.map(x => ({ id: x.qid, r: { ...x.q } }))];
@@ -3487,6 +3829,7 @@ async function restoreQueue(logId) {
   await new Promise(r => setTimeout(r, 0));
   const L2 = S.queueLog.find(x => x.id === logId);
   if (!L2 || L2.restoredAt) return toast(`Rezerváciu „${L.name}“ už medzitým vrátil niekto iný`);
+  if (L2.anon) return toast('Tento záznam je anonymizovaný (GDPR) – vrátiť sa nedá.');   // 🛡 (C6) anonymizovali ho medzitým
   const p2 = plan();
   if (p2.msg) return toast(p2.msg, 5000);
   // (kontrola 5) zapíše sa len to, čo otázka ohlásila: stôl „Už v rezervácii“, ktorý počas otázky kolega zrušil / ✓ Prišli (alebo
@@ -3810,9 +4153,9 @@ function renderQueueHistory() {
     ${!isToday ? `<div style="text-align:center;margin-bottom:10px"><button class="btn ghost" style="width:auto" onclick="queueHistDate=new Date(now());render()">Dnes</button></div>` : ''}
     <input id="queueHistFilterInput" value="${esc(queueHistFilter)}" placeholder="🔍 Hľadať meno…" style="margin-bottom:10px" oninput="queueHistFilter=this.value;renderQueueHistory()">
     ${rows.length ? `<div class="card" style="padding:0">${rows.map(q => `<div class="line">
-        <div class="n"><b>${fmtTime(q.endedAt)}</b> · ${esc(q.name)}${queueTargetLabel(q) ? ` <small>· ${esc(queueTargetLabel(q))}</small>` : ''}
+        <div class="n"><b>${fmtTime(q.endedAt)}</b> · ${q.anon ? `<span class="muted">${esc(q.name)}</span>` : esc(q.name)}${queueTargetLabel(q) ? ` <small>· ${esc(queueTargetLabel(q))}</small>` : ''}
           <small>čakal ${fmtDur(Math.max(0, q.endedAt - q.createdAt))}</small></div>
-        <span style="text-align:right">${q.action === 'served' ? '✓ prišli' : q.action === 'expired' ? '⌛ deň skončil' : '✕ zrušené'}${q.action === 'expired' ? '' : q.restoredAt ? '<br><small class="muted">↺ vrátené</small>'
+        <span style="text-align:right">${q.action === 'served' ? '✓ prišli' : q.action === 'expired' ? '⌛ deň skončil' : '✕ zrušené'}${q.action === 'expired' ? '' : q.anon ? '<br><small class="muted">🛡 anonymizované</small>' : q.restoredAt ? '<br><small class="muted">↺ vrátené</small>'
           : `<br><button class="btn ghost" style="width:auto;padding:4px 8px;margin-top:4px;font-size:12px" onclick="restoreQueue(${jsArg(q.id)})">↺ Vrátiť</button>`}</span>
       </div>`).join('')}</div>` : `<div class="empty">${q2 ? 'Nič nenájdené.' : 'Za tento deň zatiaľ neboli žiadne rezervácie.'}</div>`}
     <button class="btn ghost" style="margin-top:14px;width:100%" onclick="showQueueHist=false;render()">← Späť na atrakcie</button>`;
@@ -6335,13 +6678,15 @@ function renderUzavierka() {
   const tip = num(tipOf(dayKey)) || 0;
   const { names: checkedNames, sharers, tipFor, tipI, shares, shareOf, timed, wins } = payShares(dayHours, pctAmount, tip, pctOrders, dayKey);
   const tipPaid = checkedNames.length ? tipI.paid : 0;
-  const hourlyTotal = (S.employees || []).reduce((s, e) => s + (num(dayHours[e.name]) || 0) * (e.wage || 0) * wageMult(payDayKey()), 0);
+  // (V1) hodinovky vidí len vedúci (showWage) – nie-V ich ani nepočíta; V, kým neprídu sadzby z trezoru (wLoad), vidí ⏳ namiesto súm
+  const showWage = isManager, wLoad = showWage && !wageReady();
+  const hourlyTotal = showWage ? (S.employees || []).reduce((s, e) => s + (num(dayHours[e.name]) || 0) * wageOf(e) * wageMult(payDayKey()), 0) : 0;
   // (2026-10-22) kto má v tento deň smenu (zo Smien) – je hore a označený "📅 na smene"; ostatní pod ním
   // (2026-10-30) úplne hore sú tí, čo už majú zapísané hodiny (payEmpOrder)
   const onShift = shiftNamesFor(dayKey);
   const empOrder = payEmpOrder(dayHours, onShift);
   const empRows = empOrder.map(({ e, i }) => { const on = e.name in dayHours; const h = dayHours[e.name] || ''; const sh = onShift.includes(e.name);
-    const hourly = (num(h) || 0) * (e.wage || 0) * wageMult(payDayKey()), empTotal = hourly + (on ? shareOf(e.name) + tipFor(e.name) : 0);
+    const hourly = showWage ? (num(h) || 0) * wageOf(e) * wageMult(payDayKey()) : 0, empTotal = hourly + (on ? shareOf(e.name) + tipFor(e.name) : 0);
     const wn = wins[e.name], wOpen = !!wn || payWinOpen.has(e.name);
     const tmRaw = tipManualRaw(dayKey, e.name), tm = tmRaw !== '', tOpen = tm || payTmOpen.has(e.name);
     // netreba nič zaškrtávať: kto má zapísané hodiny (> 0), ráta sa do výplat (aj do % z tržby a trinkgeľu)
@@ -6349,7 +6694,7 @@ function renderUzavierka() {
       <div class="row" style="gap:8px;align-items:center">
         <span style="flex:1">${esc(e.name)}${sh ? ' <small style="color:var(--ok);font-weight:700">📅 na smene</small>' : ''}</span>
         <!-- hodinová sadzba sa tu už nezobrazuje - vidí/mení ju len vedúci v Nastaveniach -> Zamestnanci -->
-        ${isManager && !e.wage ? '<small class="muted" title="Nastav v Nastaveniach -> Zamestnanci">bez sadzby</small>' : ''}
+        ${isManager && !wLoad && !wageOf(e) ? '<small class="muted" title="Nastav v Nastaveniach -> Zamestnanci">bez sadzby</small>' : ''}
         <button class="btn ghost" title="Prišiel / odišiel v inom čase – % len z jeho času" style="width:auto;padding:6px 9px;${wn ? 'border-color:var(--accent);background:var(--accent);color:#fff' : ''}" onclick="togglePayWin(${i})">⏰</button>
         <button class="btn ghost" id="payTmB-${i}" title="Presná suma trinkgeľu" style="width:auto;padding:6px 9px;${tm ? 'border-color:var(--accent);background:var(--accent);color:#fff' : ''}" onclick="togglePayTm(${i})">💶</button>
         <input type="text" min="0" step="0.5" inputmode="decimal" style="width:76px" placeholder="hodín" value="${esc(h)}"
@@ -6368,7 +6713,7 @@ function renderUzavierka() {
         ${tm ? `<button class="btn ghost" title="Zrušiť presnú sumu (vypočíta sa)" style="width:auto;padding:5px 10px" onclick="setPayrollTm(${i},'',true)">✕</button>` : ''}
         <small class="muted" style="width:100%">${on ? 'zvyšok trinkgeľu sa rozdelí medzi ostatných (prázdne = vypočíta sa)' : 'najprv zapíš hodiny – trinkgeľ dostanú len tí, čo majú hodiny'}</small>
       </div>` : ''}
-      <p class="muted" style="font-size:12px;margin:4px 0 0" id="payEmpNote-${i}">${on ? payNoteHtml(hourly, shares(e.name), shareOf(e.name), tip, tipFor(e.name), empTotal, wn, tipHowOf(tipI, e.name)) : ''}</p>
+      <p class="muted" style="font-size:12px;margin:4px 0 0" id="payEmpNote-${i}">${on ? payNoteFor(showWage, wLoad, hourly, shares(e.name), shareOf(e.name), tip, tipFor(e.name), empTotal, wn, tipHowOf(tipI, e.name)) : ''}</p>
     </div>`; }).join('');
   // (2026-12-03b) hodiny pod menom, ktoré už nie je v zozname zamestnancov (premenovaný / odstránený): riadok v kalkulačke nemali, ale
   // o % a trinkgeľ sa delili – teraz sú vidieť a vedúci ich vie zmazať (💰 Výplaty ich ukazujú s ⚠)
@@ -6404,10 +6749,10 @@ function renderUzavierka() {
 
     <h2 style="margin-top:18px">Výplatná kalkulačka – ${fmtDay(uzavDate)}</h2>
     <div class="card">
-      <label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;padding:8px 10px;border-radius:10px;${isHoliday(dayKey) ? 'background:var(--warnbg);color:var(--warn);font-weight:700' : 'border:1px dashed var(--line)'}">
+      ${showWage ? `<label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;padding:8px 10px;border-radius:10px;${isHoliday(dayKey) ? 'background:var(--warnbg);color:var(--warn);font-weight:700' : 'border:1px dashed var(--line)'}">
         <input type="checkbox" style="width:22px;height:22px;flex:none" ${isHoliday(dayKey) ? 'checked' : ''} onchange="setHoliday(this.checked)">
-        <span>🎉 Sviatok – dvojnásobná hodinovka${skHolidayName(dayKey) ? ` <small>(${esc(skHolidayName(dayKey))})</small>` : ''}</span></label>
-      ${empRows ? `<div id="payEmpList">${empRows}</div>` : '<p class="muted">Zatiaľ žiadni zamestnanci. Pridaj ich v Smenách a nastav im sadzbu v Nastaveniach.</p>'}
+        <span>🎉 Sviatok – dvojnásobná hodinovka${skHolidayName(dayKey) ? ` <small>(${esc(skHolidayName(dayKey))})</small>` : ''}</span></label>` : isHoliday(dayKey) ? '<div id="payHolidayTxt" style="margin-bottom:12px;padding:8px 10px;border-radius:10px;background:var(--warnbg);color:var(--warn);font-weight:700">🎉 Sviatok – hodinovka ×2 (mení vedúci)</div>' : ''}
+      ${empRows ? `<div id="payEmpList">${empRows}</div>` : showWage ? '<p class="muted">Zatiaľ žiadni zamestnanci. Pridaj ich v Smenách a nastav im sadzbu v Nastaveniach.</p>' : '<p class="muted">Zatiaľ žiadni zamestnanci.</p>'}
       ${offHtml}
       <div class="row" style="margin-top:10px;gap:8px;align-items:center;padding-top:10px;border-top:1px solid var(--line)">
         <span class="muted" style="flex:1;font-size:13px">Percentá z tržby pre personál: <b>${esc(pct)} %</b>${noShareSet().size ? ` · nedelia sa: ${esc([...noShareSet()].join(', '))}` : ''}
@@ -6430,15 +6775,16 @@ function renderUzavierka() {
         <input id="pTip" type="text" min="0" step="0.5" inputmode="decimal" style="width:76px" value="${esc(tipOf(dayKey))}" oninput="setPayrollTip(this.value)">
         <span class="muted">€</span>
       </div>
-      <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+      ${isManager ? `<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
         <button class="btn${tipI.mode === 'time' ? '' : ' ghost'}" style="width:auto;padding:7px 12px;font-size:13px" onclick="setTipMode('time')">⏰ Podľa hodín</button>
         <button class="btn${tipI.mode === 'eq' ? '' : ' ghost'}" style="width:auto;padding:7px 12px;font-size:13px" onclick="setTipMode('eq')">⚖️ Rovným dielom</button>
-      </div>
+      </div>` : `<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><span class="muted" style="font-size:13px">Trinkgeľ sa delí: <b>${tipI.mode === 'time' ? '⏰ podľa hodín' : '⚖️ rovným dielom'}</b> · mení vedúci</span></div>`}
       <p class="muted" id="payTipHow" style="font-size:12px;margin:6px 0 0">${tipHowHtml(tip, tipI)}</p>
-      <div class="total" style="margin-top:10px"><span>Hodinovky spolu</span><span id="payHourly">${eur(hourlyTotal)}</span></div>
-      <div class="total"><span id="payPctLabel">${payPctLabel(pct, excludedRevenue, pctBase, sharers, timed, openTotal)}</span><span id="payPct">${eur(sharers.length ? pctAmount : 0)}</span></div>
+      ${showWage ? `<div class="total" style="margin-top:10px"><span>Hodinovky spolu</span><span id="payHourly">${wLoad ? '⏳ Načítavam sadzby…' : eur(hourlyTotal)}</span></div>
+      ` : ''}<div class="total"${showWage ? '' : ' style="margin-top:10px"'}><span id="payPctLabel">${payPctLabel(pct, excludedRevenue, pctBase, sharers, timed, openTotal)}</span><span id="payPct">${eur(sharers.length ? pctAmount : 0)}</span></div>
       <div class="total"><span id="payTipLabel">${tipLabelTxt(checkedNames, tipI)}</span><span id="payTip">${eur(tipPaid)}</span></div>
-      <div class="total" style="border-top:2px solid var(--ink);padding-top:8px;margin-top:6px"><b>Výplaty spolu</b><b id="payGrand">${eur(hourlyTotal + (sharers.length ? pctAmount : 0) + tipPaid)}</b></div>
+      <div class="total" style="border-top:2px solid var(--ink);padding-top:8px;margin-top:6px"><b>${showWage ? 'Výplaty spolu' : 'Percentá + trinkgeľ spolu'}</b><b id="payGrand">${!showWage ? eur((sharers.length ? pctAmount : 0) + tipPaid) : wLoad ? '⏳ Načítavam sadzby…' : eur(hourlyTotal + (sharers.length ? pctAmount : 0) + tipPaid)}</b></div>${showWage ? '' : `
+      <p class="muted" style="font-size:12px;margin:4px 0 0">Hodinovky vidí len vedúci.</p>`}
       <button class="btn ghost" style="margin-top:10px" onclick="downloadPayrollCsv()">⬇️ Stiahnuť / zdieľať výplaty (CSV pre Excel)</button>
       ${isManager ? `<button class="btn ghost" style="margin-top:8px" onclick="vyOpenFromUzBtn()">💰 Výplaty za ${VY_MONTHS[uzavDate.getMonth()]} – kto koľko odrobil a koľko dostane</button>` : ''}
     </div>
@@ -6664,14 +7010,15 @@ function recomputePayroll() {
   const tip = num(tipOf(payDayKey())) || 0;
   const { names: checkedNames, sharers, tipFor, tipI, shares, shareOf, timed, wins } = payShares(dayHours, pctAmount, tip, pctOrders, payDayKey());
   const tipPaid = checkedNames.length ? tipI.paid : 0;
-  const hourlyTotal = (S.employees || []).reduce((s, e) => s + (num(dayHours[e.name]) || 0) * (e.wage || 0) * wageMult(payDayKey()), 0);
-  if ($('#payHourly')) $('#payHourly').textContent = eur(hourlyTotal);
+  const showWage = isManager, wLoad = showWage && !wageReady();   // (V1) ako v renderUzavierka; nie-V #payHourly nemá
+  const hourlyTotal = showWage ? (S.employees || []).reduce((s, e) => s + (num(dayHours[e.name]) || 0) * wageOf(e) * wageMult(payDayKey()), 0) : 0;
+  if ($('#payHourly')) $('#payHourly').textContent = wLoad ? '⏳ Načítavam sadzby…' : eur(hourlyTotal);
   if ($('#payPct')) $('#payPct').textContent = eur(sharers.length ? pctAmount : 0);
   if ($('#payPctLabel')) $('#payPctLabel').textContent = payPctLabel(pct, excludedRevenue, pctBase, sharers, timed, openTotal);
   if ($('#payTip')) $('#payTip').textContent = eur(tipPaid);
   if ($('#payTipLabel')) $('#payTipLabel').textContent = tipLabelTxt(checkedNames, tipI);
   if ($('#payTipHow')) $('#payTipHow').innerHTML = tipHowHtml(tip, tipI);
-  if ($('#payGrand')) $('#payGrand').textContent = eur(hourlyTotal + (sharers.length ? pctAmount : 0) + tipPaid);
+  if ($('#payGrand')) $('#payGrand').textContent = !showWage ? eur((sharers.length ? pctAmount : 0) + tipPaid) : wLoad ? '⏳ Načítavam sadzby…' : eur(hourlyTotal + (sharers.length ? pctAmount : 0) + tipPaid);
   (S.employees || []).forEach((e, i) => {
     const on = e.name in dayHours, note = $('#payEmpNote-' + i), row = $('#payEmpRow-' + i), tb = $('#payTmB-' + i);
     if (row) row.style.opacity = on ? '' : '.6';
@@ -6679,8 +7026,8 @@ function recomputePayroll() {
     if (!note) return;
     if (!on) { note.innerHTML = ''; return; }
     // (2026-12-03c) poradie sčítania ako pri vykreslení (hourly + (podiel + trinkgeľ)) – inak počas písania raz za čas iný cent ako po ňom a vo 💰 Výplatách
-    const hourly = (num(dayHours[e.name]) || 0) * (e.wage || 0) * wageMult(payDayKey()), empTotal = hourly + (shareOf(e.name) + tipFor(e.name));
-    note.innerHTML = payNoteHtml(hourly, shares(e.name), shareOf(e.name), tip, tipFor(e.name), empTotal, wins[e.name], tipHowOf(tipI, e.name));
+    const hourly = showWage ? (num(dayHours[e.name]) || 0) * wageOf(e) * wageMult(payDayKey()) : 0, empTotal = hourly + (shareOf(e.name) + tipFor(e.name));
+    note.innerHTML = payNoteFor(showWage, wLoad, hourly, shares(e.name), shareOf(e.name), tip, tipFor(e.name), empTotal, wins[e.name], tipHowOf(tipI, e.name));
   });
 }
 function payPctLabel(pct, excludedRevenue, pctBase, sharers, timed, openTotal) {
@@ -6923,6 +7270,20 @@ function payShares(dayHours, pctAmount, tip, paidOrders, day) {
 const tipHowOf = (t, n) => n in t.manual ? ' <b>presne</b>' : t.mode === 'time' && t.tipMins(n) ? ` za ${fmtHrs(t.tipMins(n))} h` : '';
 const payNoteHtml = (hourly, sharing, share, tip, tipShare, total, win, tipHow) =>
   `hodinovka ${eur(hourly)} + ${sharing ? `podiel z tržby${win && !win.bad ? ` <b>za ⏰ ${esc(winTxt(win))}</b>` : ''} ${eur(share)}` : '<i>bez podielu z %</i>'} = hodinovka a percentá <b>${eur(hourly + (sharing ? share : 0))}</b>${tip > 0 || tipShare > 0 ? ` · + trinkgeľ${tipHow || ''} ${eur(tipShare)} = spolu <b>${eur(total)}</b>` : ''}`;
+// (V1) nie-V: len podiel z % a trinkgeľ – nič, z čoho by sa dala dopočítať hodinovka (SPEC-MZDY 1.5)
+function payNoteHtmlStaff(sharing, share, tip, tipShare, win, tipHow) {
+  const sh = `podiel z tržby${win && !win.bad ? ` <b>za ⏰ ${esc(winTxt(win))}</b>` : ''}`;
+  const hasTip = tip > 0 || tipShare > 0;
+  if (sharing && hasTip) return `${sh} ${eur(share)} · + trinkgeľ${tipHow || ''} ${eur(tipShare)} = spolu <b>${eur(share + tipShare)}</b>`;
+  if (sharing) return `${sh} <b>${eur(share)}</b>`;
+  if (hasTip) return `<i>bez podielu z %</i> · trinkgeľ${tipHow || ''} <b>${eur(tipShare)}</b>`;
+  return '<i>bez podielu z %</i>';
+}
+// poznámka pod menom: V ako doteraz; V, kým sa načítavajú sadzby, ⏳; nie-V bez hodinovky
+function payNoteFor(showWage, wLoad, hourly, sharing, share, tip, tipShare, total, win, tipHow) {
+  if (!showWage) return payNoteHtmlStaff(sharing, share, tip, tipShare, win, tipHow);
+  return wLoad ? '⏳ Načítavam sadzby…' : payNoteHtml(hourly, sharing, share, tip, tipShare, total, win, tipHow);
+}
 let payWinOpen = new Set();   // komu je rozbalené ⏰ (aj bez zadaného času)
 function togglePayWin(i) { const e = (S.employees || [])[i]; if (!e) return; if (payWinOpen.has(e.name)) payWinOpen.delete(e.name); else payWinOpen.add(e.name); render(); }
 let payTmOpen = new Set();    // komu je rozbalené 💶 presná suma trinkgeľu
@@ -6937,6 +7298,7 @@ function setPayrollTm(i, val, clear) {
   if (clear) { payTmOpen.delete(e.name); render(); } else recomputePayroll();
 }
 function setTipMode(m) {
+  if (!isManager) { toast('Delenie trinkgeľu mení len vedúci'); return; }     // 🔒 V1 mzdy (C2a, SPEC-MZDY 2.2): ⏰/⚖️ mení len vedúci
   const k = payDayKey(); sharedPay[k] = sharedPay[k] || {}; sharedPay[k].tipMode = m;
   payW(db.ref(`meta/payroll/${k}/tipMode`).set(m)).catch(() => toast('Nepodarilo sa uložiť'));
   render();
@@ -7004,6 +7366,7 @@ function skHolidayName(day) {
 function isHoliday(day) { const v = (sharedPay[day] || {}).holiday; return v === true ? true : v === false ? false : !!skHolidayName(day); }
 const wageMult = day => isHoliday(day) ? 2 : 1;
 function setHoliday(on) {
+  if (!isManager) { toast('Sviatok mení vedúci'); render(); return; }   // (V1, K9) sviatok mení hodinovku – len vedúci
   const k = payDayKey(); sharedPay[k] = sharedPay[k] || {}; sharedPay[k].holiday = !!on;
   payW(db.ref(`meta/payroll/${k}/holiday`).set(!!on)).catch(() => toast('Nepodarilo sa uložiť'));
   render();
@@ -7030,6 +7393,9 @@ function setPayrollTip(val) {
 // Stiahne výplatný prehľad za daný deň ako CSV (otvorí sa priamo v Exceli). Bodkočiarka ako oddeľovač
 // a BOM na začiatku, nech Excel v slovenčine správne rozpozná kódovanie aj oddeľovač stĺpcov.
 async function downloadPayrollCsv() {
+  // (V1) nie-V: súbor bez hodinoviek a bez súčtov s nimi; V, kým neprídu sadzby z trezoru, nič (inak by mal 0 €)
+  const showWage = isManager;
+  if (showWage && !wageReady()) { toast('Sadzby sa ešte načítavajú – skús o chvíľu'); return; }
   const paidToday = dayPaidOrders(uzavDate);
   const total = sumOrders(paidToday);
   const dayHours = dayHoursOf(payDayKey());
@@ -7039,15 +7405,19 @@ async function downloadPayrollCsv() {
   const { names, sharers, tipFor, tipI, shareOf, timed, wins } = payShares(dayHours, pctAmount, tip, pctOrders, payDayKey());
   const pctPaid = sharers.length ? pctAmount : 0, tipPaid = names.length ? tipI.paid : 0;   // reálne vyplatené (ak sa nikto nedelí, nič)
   let hourlyTotal = 0;
-  // sadzbu €/h vidí len vedúci (aj v CSV) - ostatní (prístup cez PIN) dostanú súbor bez tohto stĺpca
-  const rows = [['Meno', 'Odpracované hodiny', '⏰ Bol tu (od – do)', ...(isManager ? ['Hodinovka €/h'] : []), 'Hodinovka spolu €', 'Podiel z tržby €', 'Hodinovka + percentá €', 'Trinkgeľ €', 'Trinkgeľ ako', 'Spolu €']];
+  // sadzbu €/h a hodinovky vidí len vedúci (aj v CSV) - ostatní (prístup cez PIN, 👁) dostanú súbor len s % a trinkgeľom (V1)
+  const rows = [showWage ? ['Meno', 'Odpracované hodiny', '⏰ Bol tu (od – do)', 'Hodinovka €/h', 'Hodinovka spolu €', 'Podiel z tržby €', 'Hodinovka + percentá €', 'Trinkgeľ €', 'Trinkgeľ ako', 'Spolu €']
+    : ['Meno', 'Odpracované hodiny', '⏰ Bol tu (od – do)', 'Podiel z tržby €', 'Trinkgeľ €', 'Trinkgeľ ako', 'Podiel + trinkgeľ €']];
   (S.employees || []).forEach(e => {
     if (!(e.name in dayHours)) return;
     const h = num(dayHours[e.name]) || 0, w = wins[e.name];
-    const hourly = h * (e.wage || 0) * wageMult(payDayKey()), share = shareOf(e.name), tp = tipFor(e.name);
+    const share = shareOf(e.name), tp = tipFor(e.name);
     const how = e.name in tipI.manual ? 'presná suma' : tipI.mode === 'time' ? (tipI.tipMins(e.name) ? `za ${fmtHrs(tipI.tipMins(e.name))} h` : 'podľa hodín') : 'rovným dielom';
+    const wt = w && !w.bad ? csvTxt(winTxt(w)) : 'celý deň';
+    if (!showWage) { rows.push([e.name, h, wt, share.toFixed(2), tp.toFixed(2), how, (share + tp).toFixed(2)]); return; }
+    const hourly = h * wageOf(e) * wageMult(payDayKey());
     hourlyTotal += hourly;
-    rows.push([e.name, h, w && !w.bad ? csvTxt(winTxt(w)) : 'celý deň', ...(isManager ? [e.wage || 0] : []), hourly.toFixed(2), share.toFixed(2), (hourly + share).toFixed(2), tp.toFixed(2), how, (hourly + (share + tp)).toFixed(2)]);   // poradie ako na obrazovke
+    rows.push([e.name, h, wt, wageOf(e), hourly.toFixed(2), share.toFixed(2), (hourly + share).toFixed(2), tp.toFixed(2), how, (hourly + (share + tp)).toFixed(2)]);   // poradie ako na obrazovke
   });
   rows.push([]);
   rows.push(['Tržba za deň €', total.toFixed(2)]);
@@ -7065,9 +7435,11 @@ async function downloadPayrollCsv() {
   rows.push(['Trinkgeľ spolu €', tipPaid.toFixed(2)]);
   if (tip > 0) rows.push(['Trinkgeľ delenie', tipI.mode === 'time' ? `podľa hodín${tipI.rate > 0 ? ` (${tipI.left.toFixed(2)} € za ${fmtHrs(tipI.spanMin)} h = ${tipI.rate.toFixed(2)} €/h)` : ''}` : 'rovným dielom']);
   if (Object.keys(tipI.manual).length) rows.push(['Trinkgeľ presnou sumou', csvTxt(Object.entries(tipI.manual).map(([n, v]) => `${n} ${v.toFixed(2)} €`).join(', '))]);
-  rows.push(['Hodinovky spolu €', hourlyTotal.toFixed(2)]);
-  rows.push(['Hodinovky + percentá spolu €', (hourlyTotal + pctPaid).toFixed(2)]);
-  rows.push(['Výplaty spolu €', (hourlyTotal + pctPaid + tipPaid).toFixed(2)]);
+  if (showWage) {
+    rows.push(['Hodinovky spolu €', hourlyTotal.toFixed(2)]);
+    rows.push(['Hodinovky + percentá spolu €', (hourlyTotal + pctPaid).toFixed(2)]);
+    rows.push(['Výplaty spolu €', (hourlyTotal + pctPaid + tipPaid).toFixed(2)]);
+  } else rows.push(['Percentá + trinkgeľ spolu €', (pctPaid + tipPaid).toFixed(2)]);
   const esc2 = v => { const s = String(v ?? ''); return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const csv = '﻿' + rows.map(r => r.map(esc2).join(';')).join('\r\n');
   const fname = `vyplaty_${payDayKey()}.csv`;
@@ -7077,6 +7449,7 @@ async function downloadPayrollCsv() {
     const file = new File([blob], fname, { type: 'text/csv' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: 'Výplaty ' + payDayKey(), text: 'Výplaty za ' + fmtDay(uzavDate) });
+      if (showWage) wageFileWarn();
       return;
     }
   } catch (e) { if (e && e.name === 'AbortError') return; }   // zrušené zdieľanie = nič nesťahovať
@@ -7085,7 +7458,10 @@ async function downloadPayrollCsv() {
   a.href = url; a.download = fname;
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
+  if (showWage) wageFileWarn();
 }
+// (V1, S3) súbor s hodinovkami na zdieľanom zariadení (tablet s heslom zariadenia) – upozorniť vedúceho
+function wageFileWarn() { if (devPw()) toast('📄 Súbor obsahuje hodinovky – nikomu ho neposielaj a na tomto zariadení ho po uložení zmaž.'); }
 // ---------- 💰 (2026-12-03b) VÝPLATY ZA MESIAC – len vedúci (úvod → objednavky.html#vyplaty, Uzávierka → 💰) ----------
 // Želanie majiteľa: „na úvode možnosť výplaty – keď tam klikne vedúci, uvidí, kto koľko robil a aký má mať plat“ + „nech tam má aj
 // s trinkgeltami aj bez“. Žiadny nový vzorec: každý deň mesiaca sa ráta PRESNE ako 📊 Uzávierka (payDayCalc = to, čo renderUzavierka
@@ -7231,7 +7607,7 @@ function payDayCalc(day, list) {
   const rows = {};
   names.forEach(n => {
     const e = emp[n], h = num(dayHours[n]) || 0;
-    rows[n] = { h, hourly: e ? h * (e.wage || 0) * mult : 0, share: shareOf(n), tip: tipFor(n), known: !!e };
+    rows[n] = { h, hourly: e ? h * wageOf(e) * mult : 0, share: shareOf(n), tip: tipFor(n), known: !!e };
   });
   return { k: day, total: sumOrders(paid), openTotal, nPaid: paid.length, pctAmount: sharers.length ? pctAmount : 0, tip, tipPaid: names.length ? tipI.paid : 0,
     holiday: mult > 1, hours: names.length, rows };
@@ -7253,7 +7629,7 @@ function vyCalc(ym, e) {
   const tot = { h: 0, hourly: 0, share: 0, tip: 0, noTip: 0, all: 0 };
   people.forEach(p => {
     const emp = (S.employees || []).find(x => x && x.name === p.name);
-    p.wage = emp ? (emp.wage || 0) : 0; p.known = !!emp;
+    p.wage = emp ? wageOf(emp) : 0; p.known = !!emp;
     ['h', 'hourly', 'share', 'tip', 'noTip', 'all'].forEach(f => { p[f] = vyR2(p[f]); });
     p.cents = vyR2(p.hourly + p.share) !== p.noTip || vyR2(p.noTip + p.tip) !== p.all;   // časti nesedia so súčtom o centy (zaokrúhlenie dní)
     ['h', 'hourly', 'share', 'tip', 'noTip', 'all'].forEach(f => { tot[f] = vyR2(tot[f] + p[f]); });
@@ -7277,7 +7653,7 @@ function vyCalc(ym, e) {
 // ten istý výpočet, kým sa dáta nezmenia (S, hodiny, platby mesiaca, % …): prekreslenie po rozbalení mena alebo po zmene doplnkových
 // dát (mená pri stoloch, vypredané) neráta mesiac znova. Pri odchode z Výplat sa zabudne (renderMain).
 function vyCalcM(ym, e) {
-  const k = [ym, e, e.v, e.oldest, e.oldErr, S, sharedPay, sharedPayPct, staffTables, payroll, bizDay, bizTodayISO()];
+  const k = [ym, e, e.v, e.oldest, e.oldErr, S, sharedPay, sharedPayPct, staffTables, payroll, bizDay, bizTodayISO(), mgrSec.ver];   // (V1) mgrSec.ver: sadzby z trezoru
   if (vyMemo && vyMemo.k.length === k.length && vyMemo.k.every((x, i) => x === k[i])) return vyMemo.r;
   const r = vyCalc(ym, e); vyMemo = { k, r }; return r;
 }
@@ -7332,6 +7708,7 @@ function vyDetail(p) {
   </div>`;
 }
 function renderVyplaty() {
+  if (!isManager) { $('#app').innerHTML = ''; return; }   // (V1) poistka: Výplaty len vedúci – nie-V tu nič nepočíta
   const cur = vyYm(bizTodayDate());
   if (!vyMonth || vyMonth > cur) vyMonth = vyDefaultMonth();
   vyMarkSet(vyMonth);   // obnovenie stránky (tento záznam histórie) sa vráti sem
@@ -7356,6 +7733,8 @@ function renderVyplaty() {
       : `<div class="empty">⏳ Načítavam platby za ${vyLabel(ym)}…${isOnline ? '' : '<br><small>Bez internetu – načíta sa, keď sa zariadenie pripojí.</small>'}</div>`);
     return;
   }
+  // (V1) kým neprídu sadzby z trezoru, žiadne sumy (nikto nevyplatí 0 € hodinovky)
+  if (!wageReady()) { $('#app').innerHTML = head + '<div class="empty">⏳ Načítavam sadzby…</div>'; return; }
   const R = vyCalcM(ym, e), T = R.tot, W = vyWarnTxt(R.warn);
   const rows = R.people.map(p => { const open = vyOpen.has(p.name);
     return `<div class="vyr${open ? ' on' : ''}" onclick="vyToggle('${encodeURIComponent(p.name).replace(/'/g, '%27')}')">
@@ -7385,6 +7764,8 @@ function renderVyplaty() {
 }
 // CSV za mesiac (slovenský Excel: desatinná čiarka, oddeľovač ;) – súhrn po ľuďoch + rozpis po dňoch + upozornenia
 async function vyCsv() {
+  if (!isManager) return;   // (V1) Výplaty len vedúci
+  if (!wageReady()) { toast('Sadzby sa ešte načítavajú – skús o chvíľu'); return; }
   const ym = vyMonth, e = vyMonth ? vyLoad(ym) : null; if (!e || e.st !== 'ok') return;
   if (e.oldest === undefined) { toast('⏳ Ešte overujem, či sú platby za všetky dni – skús o chvíľu'); return; }   // bez toho by v CSV chýbali ⚠
   const R = vyCalcM(ym, e), T = R.tot, n2 = v => vyR2(v).toFixed(2).replace('.', ',');
@@ -7404,10 +7785,11 @@ async function vyCsv() {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   try {
     const file = new File([blob], fname, { type: 'text/csv' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Výplaty ' + vyLabel(ym), text: 'Výplaty za ' + vyLabel(ym) }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Výplaty ' + vyLabel(ym), text: 'Výplaty za ' + vyLabel(ym) }); wageFileWarn(); return; }
   } catch (x) { if (x && x.name === 'AbortError') return; }
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  wageFileWarn();
 }
 async function delPaidOrder(id) {
   if (!confirm('Zmazať túto platbu z uzávierky? Toto nastálo odstráni záznam.')) return;
@@ -7555,7 +7937,7 @@ function renderSettings() {
   const waiterBlock = waiterVerified
     ? `<label class="muted">Meno čašníka (zobrazí sa na bare)</label>
        <p style="font-weight:600;margin:2px 0 8px">${esc(curWaiter)}</p>
-       <button class="btn ghost" style="width:auto;padding:4px 10px" onclick="store.set('waiter','');render()">Zmeniť</button>`
+       <button class="btn ghost" style="width:auto;padding:4px 10px" onclick="changeWaiter()">Zmeniť</button>`
     : `<p class="muted" style="font-size:13px;margin:0">Nie si prihlásený menom - zadaj si meno a kód pri ďalšom obnovení stránky.</p>`;
   const device = `<h2>Toto zariadenie</h2><div class="card">
       ${waiterBlock}
@@ -7685,7 +8067,7 @@ function renderSettings() {
   const noShare = noShareSet();
   const empRows = (S.employees || []).map(e => `<div class="set-row t" style="grid-template-columns:1fr auto auto">
     <input value="${esc(e.name)}" disabled style="opacity:.75">
-    <div class="row" style="gap:4px;align-items:center"><input type="text" min="0" step="0.1" inputmode="decimal" style="width:80px" value="${esc(e.wage || '')}" placeholder="€/h"
+    <div class="row" style="gap:4px;align-items:center"><input type="text" min="0" step="0.1" inputmode="decimal" style="width:80px" value="${esc(wageOf(e) || '')}" placeholder="${wageReady() ? '€/h' : '⏳'}"${wageReady() ? '' : ' disabled'}
       onchange="setEmployeeWage(${jsArg(e.name)},this.value)"><span class="muted" style="font-size:12px">€/h</span></div>
     <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap" title="Či sa tento zamestnanec delí o % z tržby (trinkgeľ dostane vždy, keď má hodiny)">
       <input type="checkbox" style="width:auto" ${noShare.has(e.name) ? '' : 'checked'} onchange="toggleNoShareEmp(${jsArg(e.name)},this.checked)">delí sa o %</label>
@@ -7868,8 +8250,8 @@ function renderSettings() {
         <input type="text" min="0" max="100" step="0.5" inputmode="decimal" placeholder="—" style="width:76px" value="${esc(r ? r.p : '')}" onkeydown="if(event.key==='Enter')this.blur()" onchange="setCatPct('${grpArg(c)}',this.value)"><span class="muted">%</span></div>`; }).join('')}
     </details>
     <h2>Zamestnanci – mzda a podiel z %</h2><div class="card">
-      ${empRows || '<p class="muted">Zatiaľ žiadni zamestnanci. Pridaj ich v Smenách.</p>'}
-      <p class="muted" style="font-size:12px;margin-top:8px">Sadzba €/h sa použije vo Výplatnej kalkulačke v Dennej uzávierke (čašníci ju tam nevidia). Kto má odškrtnuté „delí sa o %“, nedostane podiel z percent (napr. brigádnik len na hodinovku) – jeho časť sa rozdelí medzi ostatných; trinkgeľ dostane každý s hodinami.</p></div>`
+      ${rulesMzdy === true && mgrSec.st === 'ok' && !listVault() && !vaultOn() ? '<p id="vaultHint" style="margin:0 0 10px;padding:8px 10px;border:1px dashed var(--accent);border-radius:10px;font-size:13px">🔒 Ochranu kódov a sadzieb zapneš v Smenách (⚙ → 🔒 Kódy a sadzby).</p>' : ''}${empRows || '<p class="muted">Zatiaľ žiadni zamestnanci. Pridaj ich v Smenách.</p>'}
+      <p class="muted" style="font-size:12px;margin-top:8px">Sadzbu €/h vidí len vedúci (aj hodinovky v Dennej uzávierke a vo Výplatách). Ostatní vidia len percentá a trinkgeľ. Kto má odškrtnuté „delí sa o %“, nedostane podiel z percent (napr. brigádnik len na hodinovku) – jeho časť sa rozdelí medzi ostatných; trinkgeľ dostane každý s hodinami.</p></div>`
     + staffDiscCard;
 
   // 🔒 (bod 4) PIN sa nikdy nepredvypĺňa ani nezobrazuje (v databáze je len hash) – len stav a políčko na nový PIN
@@ -7882,7 +8264,7 @@ function renderSettings() {
         <button class="btn ghost" style="width:auto" onclick="saveUzavierkaPin()">Uložiť PIN</button>
         ${pinOn ? `<button class="btn ghost" style="width:auto" onclick="clearUzavierkaPin()">Zrušiť PIN</button>` : ''}
       </div>
-      <p class="muted" style="font-size:12px;margin-top:8px">${pinOn ? 'Kto PIN pozná, dostane sa do Uzávierky (bez prístupu do Nastavení a bez mazania platieb). PIN sa z bezpečnosti nezobrazuje – zabudnutý stačí prepísať novým.' : 'Kým nie je nastavený, Uzávierku vidí len vedúci.'}</p></div>`;
+      <p class="muted" style="font-size:12px;margin-top:8px">${pinOn ? 'Kto PIN pozná, dostane sa do Uzávierky (bez prístupu do Nastavení a bez mazania platieb; hodinovky a sadzby tam nevidí). PIN sa z bezpečnosti nezobrazuje – zabudnutý stačí prepísať novým.' : 'Kým nie je nastavený, Uzávierku vidí len vedúci.'}</p></div>`;
 
   const funkcieTab = `<h2>🧩 Funkcie (zapnúť / vypnúť)</h2><div class="card">
       <p class="muted" style="font-size:13px;margin:0 0 10px">Čo nepoužívate, vypnite – zmizne zo všetkých zariadení. Údaje sa nestratia, po zapnutí sa vráti.</p>
@@ -8640,10 +9022,26 @@ async function endTableDrag() {
     await call('POST', '/api/tables/_/reorder', { order: list.map(x => x.id) });
   } finally { render(); }
 }
+// (V1) zapisuje len zmenenú položku, nie celý zoznam; v trezore (S3) sadzbu do mgr/emp/{id}/wage a zo zoznamu ju zmaže (SPEC-MZDY 1.7)
 async function setEmployeeWage(name, wage) {
   if (!isManager) return;
-  const list = (S.employees || []).map(e => e.name === name ? { ...e, wage: num(wage) || 0 } : e);
-  try { await db.ref('employees/list').set(list); } catch (e) { toast('Chyba: nemáte prístup k mzdám'); }
+  const w = String(wage).trim() === '' ? 0 : num(wage);                  // '' → 0 ako doteraz (num(wage) || 0)
+  if (!(w >= 0 && w <= 1000)) { toast('Sadzba musí byť 0 až 1000 €/h'); render(); return; }
+  const k = empKeyOf(name); if (k === undefined) return;
+  const e = live.employees[k];
+  let u;
+  if (vaultWanted(e)) {                     // K3: o trezore rozhodujú dáta, nie to, či sa mgr už načítal
+    const why = vaultWriteBlock(); if (why) { toast(why); render(); return; }
+    if (!isPushId(e.id)) { toast('Zamestnanec ešte nemá id – oprava ho doplní, skús o chvíľu'); render(); return; }
+    u = { ['mgr/emp/' + e.id + '/wage']: w, ['mgr/state/wageAt/' + e.id]: firebase.database.ServerValue.TIMESTAMP,   // wageAt: 1.1, 1.11.2
+          ['employees/list/' + k + '/wage']: null };
+  } else u = { ['employees/list/' + k + '/wage']: w };   // starý režim (žiadna značka v zozname)
+  try { await db.ref().update(u); } catch (x) { toast('Sadzbu sa nepodarilo uložiť'); }
+}
+// kľúč v DB podľa mena – zo surového live.employees (S.employees je po filter(Boolean) a index nemusí sedieť)
+function empKeyOf(name) {
+  const raw = live.employees || {};
+  return Object.keys(raw).find(k => raw[k] && raw[k].name === name);
 }
 // 🔒 (bod 4) ukladá sa len hash (uzPinRecord) a starý čitateľný PIN sa zmaže; PIN 4–12 znakov
 let uzPinSaving = false;
@@ -8667,7 +9065,13 @@ async function clearUzavierkaPin() {
 async function delItem(id) { if (confirm('Zmazať položku z menu?')) await call('DELETE', '/api/menu/' + id); }
 
 let gateLoginFails = 0;
-function confirmGateLogin() {
+function changeWaiter() {        // 🔒 V1 mzdy (1.4.1): ⚙ „Zmeniť“ – bez internetu sa nikto nový neprihlási kódom
+  if (listVault() && !netOnline() && !confirm('Bez internetu sa nikto nový neprihlási kódom – odhlásiť aj tak?')) return;
+  store.set('waiter', ''); render();
+}
+function gateBusy(on) { loginBusy = on; const b = $('#gateBtn'); if (b) { b.disabled = on; b.textContent = on ? 'Overujem…' : 'Pokračovať'; } }
+async function confirmGateLogin() {   // 🔒 V1 mzdy (C1, SPEC-MZDY 1.4): kód overí checkEmpCode (starý režim ako doteraz, trezor cez orákulum)
+  if (loginBusy) return;
   const err = $('#gateErr');
   const lockUntil = Number(localStorage.getItem('cp_gate_lockuntil') || 0);
   if (Date.now() < lockUntil) { $('#gatePin').value = ''; if (err) err.textContent = `Príliš veľa pokusov. Skús to o ${Math.ceil((lockUntil - Date.now()) / 1000)} s.`; return; }
@@ -8676,11 +9080,15 @@ function confirmGateLogin() {
   if (!name) { if (err) err.textContent = 'Vyber svoje meno'; return; }
   if (!pin) { if (err) err.textContent = 'Zadaj svoj kód'; return; }
   const emp = (S.employees || []).find(e => e.name === name);
-  if (!emp || !emp.code || String(emp.code) !== pin) {
-    gateLoginFails++;
+  if (!emp) { $('#gatePin').value = ''; if (err) err.textContent = 'Vyber svoje meno'; return; }
+  let r; gateBusy(true);
+  try { r = await checkEmpCode(emp, pin); } catch (x) { r = 'err'; } finally { gateBusy(false); }
+  // po čakaní: iné meno, už prihlásený čašník, vedúci alebo odhlásené zariadenie → výsledok neplatí (1.4 bod 4)
+  if (($('#gateName')?.value || '') !== name || store.get('waiter', '') || isManager || !auth.currentUser) { if ($('#gatePin')) $('#gatePin').value = ''; return; }
+  if (r !== 'ok') {
     $('#gatePin').value = '';
-    if (gateLoginFails >= 5) { gateLoginFails = 0; localStorage.setItem('cp_gate_lockuntil', String(Date.now() + 60000)); if (err) err.textContent = 'Príliš veľa pokusov. Skús to o minútu.'; return; }
-    if (err) err.textContent = 'Nesprávny kód';
+    if (r === 'bad') { gateLoginFails++; if (gateLoginFails >= 5) { gateLoginFails = 0; localStorage.setItem('cp_gate_lockuntil', String(Date.now() + 60000)); if (err) err.textContent = 'Príliš veľa pokusov. Skús to o minútu.'; return; } }
+    if (err) err.textContent = r === 'bad' ? 'Nesprávny kód' : codeMsg(r);
     return;
   }
   if (!hubAllowed(name, 'objednavky')) { $('#gatePin').value = ''; if (err) err.textContent = 'Nemáš prístup do Objednávok. Ozvi sa vedúcemu.'; return; }

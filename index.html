@@ -220,6 +220,95 @@
 
   let me = ls.get('cp_myname') || '';
   let user = null, isMgr = false, authReady = false;
+// ----- 🔒 V1 mzdy (C1): Úvod nemá trezor – len prihlásenie kódom (SPEC-MZDY 1.4, 1.10) -----
+let mgrAuthNow = false, netOk = false, srvOff = 0;
+const mgrSec = { st: 'none', emp: null };
+const netOnline = () => netOk;
+const srvNow = () => Date.now() + srvOff;
+const listVault = () => (emps || []).some(e => e && isMarker(e.code));
+// ===== 🔒 V1 mzdy: spoločné funkcie kódov – rovnaká kópia v objednavky.html, smeny.html a index.html (SPEC-MZDY 1.1–1.4) =====
+// Kód sa nikde neukladá, neloguje ani nevypisuje (1.10). Značka v zozname = kód je v trezore mgr/emp a overí ho orákulum mgr/try (1.3).
+const mzDb = () => firebase.database();
+const isMarker = c => typeof c === 'string' && /^-[A-Za-z0-9]{20,40}$/.test(c);
+const isPushId = s => typeof s === 'string' && /^-[A-Za-z0-9_-]{19}$/.test(s);
+function newMarker() {           // 24 náhodných znakov, pre každého zamestnanca iná
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', b = new Uint8Array(24);
+  crypto.getRandomValues(b); return '-' + Array.from(b, x => A[x % 62]).join('');
+}
+const isPermErr = e => String((e && (e.code || e.message)) || '').toUpperCase().includes('PERMISSION');
+const TIMEOUT = {};
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(TIMEOUT), ms))]);
+let codeLimitUntil = 0;          // čas servera, odkedy sa meno s 10 zlými pokusmi znova prihlási (len pre text hlášky)
+async function codeOracle(id, typed) {   // zariadenie (nie V): zapíše pokus do mgr/try/{id}, pravidlá pustia s/ok len pri správnom kóde (1.3)
+  if (!netOnline()) return 'offline';
+  const TS = firebase.database.ServerValue.TIMESTAMP;
+  const end = Date.now() + 15000;
+  const lim = () => Math.max(1, Math.min(8000, end - Date.now()));
+  const ref = mzDb().ref('mgr/try/' + id), sRef = ref.child('s');
+  const read = () => withTimeout(sRef.once('value'), lim()).then(x => x.val());
+  const plans = s => {
+    const fresh = { n: 1, w: TS };
+    if (!s || typeof s.w !== 'number') return [fresh];
+    const cont = { n: (Number(s.n) || 0) + (s.ok === true ? 0 : 1), w: s.w };
+    return srvNow() < s.w + 864e5 ? [cont, fresh] : [fresh, cont];
+  };
+  let done = false, over = false, t0 = 0;
+  try {
+    let s = await read(), todo = plans(s), writes = 0;
+    while (todo.length && writes < 3 && !done) {
+      if (end - Date.now() < 500) return 'slow';
+      const p = todo.shift();
+      if (p.n > 10) { over = true; codeLimitUntil = s.w + 864e5; continue; }
+      writes++; t0 = Date.now();
+      try { await withTimeout(ref.set({ c: typed, s: { t: TS, n: p.n, w: p.w } }), lim()); done = true; }
+      catch (e) {
+        if (e === TIMEOUT) return 'slow';
+        if (!isPermErr(e)) return 'err';
+        const s2 = await read();
+        if (JSON.stringify(s2) !== JSON.stringify(s)) { s = s2; todo = plans(s); }
+      }
+    }
+  } catch (e) { return e === TIMEOUT ? 'slow' : 'err'; }
+  if (!done) return over ? 'limit' : 'err';
+  if (end - Date.now() < 500) return 'slow';
+  try { await withTimeout(sRef.child('ok').set(true), lim()); return 'ok'; }
+  catch (e) { return e === TIMEOUT ? 'slow' : !isPermErr(e) ? 'err' : (Date.now() - t0 > 8000 ? 'slow' : 'bad'); }
+}
+async function checkEmpCode(e, typed) {   // ok | bad | nocode | format | limit | offline | slow | err (1.2, 1.4)
+  typed = String(typed == null ? '' : typed).trim();
+  const c = e ? e.code : undefined;
+  if (c === undefined || c === null || String(c).trim() === '') return 'nocode';
+  if (!isMarker(c)) return String(c) === typed ? 'ok' : 'bad';      // starý režim – presne ako doteraz
+  if (!isPushId(e.id)) return 'err';
+  if (!/^[0-9]{4,8}$/.test(typed)) return 'format';
+  if (mgrAuthNow) {                                                  // V: lokálne voči mgr/emp/{id}/code
+    let real = mgrSec.st === 'ok' && mgrSec.emp ? (mgrSec.emp[e.id] || {}).code : undefined;
+    if (real === undefined) {
+      if (!netOnline()) return 'offline';
+      try { real = (await withTimeout(mzDb().ref('mgr/emp/' + e.id + '/code').once('value'), 8000)).val(); }
+      catch (x) { return x === TIMEOUT ? 'slow' : 'err'; }
+    }
+    return real == null ? 'nocode' : String(real) === typed ? 'ok' : 'bad';
+  }
+  return codeOracle(e.id, typed);
+}
+const MZ_DAYS = ['ne', 'po', 'ut', 'st', 'št', 'pi', 'so'];
+function srvClock(t, day) {      // čas servera → „16:05 (ut 16. 12.)“; day = aj skratka dňa (bez nej „16:05 (16. 12.)“)
+  const d = new Date(t - (srvNow() - Date.now())), p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ' (' + (day ? MZ_DAYS[d.getDay()] + ' ' : '') + d.getDate() + '. ' + (d.getMonth() + 1) + '.)';
+}
+function codeMsg(r) {
+  switch (r) {
+    case 'bad': return 'Nesprávny kód.';
+    case 'nocode': return 'Nemáš pridelený kód – ozvi sa vedúcemu.';
+    case 'format': return 'Kód má 4 až 8 číslic.';
+    case 'limit': return 'Príliš veľa nesprávnych pokusov pre toto meno. ' + (codeLimitUntil ? 'Prihlásiť sa dá znova o ' + srvClock(codeLimitUntil, true) + ', alebo nech vedúci pokusy vynuluje.' : 'Skús neskôr, alebo nech vedúci pokusy vynuluje.');
+    case 'offline': return 'Na prihlásenie kódom treba internet – skús znova, keď sa pripojíš.';
+    case 'slow': return 'Pomalé spojenie – skús znova.';
+    default: return 'Prihlásenie sa nepodarilo. Ak sa to opakuje, ozvi sa vedúcemu (možno nemáš pridelený kód).';
+  }
+}
+// ===== koniec spoločných funkcií kódov =====
   // (2026-10-16) Vedúci si môže prepnúť "👁 zobrazenie ako zamestnanec" (bez kódu – je overený heslom vedúceho).
   // isMgrAuth = naozaj prihlásený vedúci (Firebase Auth); isMgr = správa sa ako vedúci (false počas zobrazenia ako X).
   // cp_viewAs v localStorage čítajú aj Smeny a Objednávky (tam sa vedúci tiež správa ako ten zamestnanec).
@@ -426,17 +515,22 @@
   const blurNow = () => { try { document.activeElement && document.activeElement.blur(); } catch (e) {} };
   // (2026-11-04) meno z výberu si pamätá ui – stará hláška „Vyber svoje meno“ zmizne hneď po výbere
   function lPick(name) { ui.lName = name; if (ui.err) { ui.err = ''; render(); } }
-  function empLogin() {
+  async function empLogin() {   // 🔒 V1 mzdy (C1, SPEC-MZDY 1.4): kód overí checkEmpCode (starý režim ako doteraz, trezor cez orákulum)
+    if (ui.busy) return;
     ui.lName = $('lName').value; ui.lCode = $('lCode').value; blurNow();   // inak by render() (guard na fokus) neukázal chybu
     const lock = Number(ls.get('cp_lockuntil') || 0);
     if (Date.now() < lock) { ui.lCode = ''; if ($('lCode')) $('lCode').value = ''; ui.err = `Príliš veľa pokusov. Skús to o ${Math.ceil((lock - Date.now()) / 1000)} s.`; return render(); }
     const name = $('lName').value, code = $('lCode').value.trim();
     const e = emps.find(x => x.name === name);
     if (!e) { ui.err = 'Vyber svoje meno.'; return render(); }
-    if (String(e.code) !== code) {
-      ui.lCode = ''; $('lCode').value = '';
-      if (++fails >= 5) { fails = 0; ls.set('cp_lockuntil', String(Date.now() + 60000)); ui.err = 'Príliš veľa pokusov. Skús to o minútu.'; }
-      else ui.err = 'Nesprávny kód.';
+    let r; ui.busy = true; render();
+    try { r = await checkEmpCode(e, code); } catch (x) { r = 'err'; } finally { ui.busy = false; }
+    // po čakaní: iné meno, už prihlásený alebo vedúci → výsledok neplatí (1.4 bod 4)
+    if (me || isMgr || isMgrAuth || ($('lName') && $('lName').value !== name)) { ui.lCode = ''; if ($('lCode')) $('lCode').value = ''; return render(); }
+    if (r !== 'ok') {
+      ui.lCode = ''; if ($('lCode')) $('lCode').value = '';
+      if (r === 'bad' && ++fails >= 5) { fails = 0; ls.set('cp_lockuntil', String(Date.now() + 60000)); ui.err = 'Príliš veľa pokusov. Skús to o minútu.'; }
+      else ui.err = codeMsg(r);
       return render();
     }
     if (((access.e || {})[enc(name)] || {}).smeny === false && ((access.e || {})[enc(name)] || {}).objednavky === false) { ui.lCode = ''; $('lCode').value = ''; ui.err = 'Nemáš prístup. Ozvi sa vedúcemu.'; return render(); }
@@ -492,6 +586,7 @@
     devNeed = true; devErr = ''; toast('🚪 Heslo zariadenia je zabudnuté'); render();
   }
   async function logout() {
+    if (!isMgrAuth && listVault() && !netOnline() && !confirm('Bez internetu sa nikto nový neprihlási kódom – odhlásiť aj tak?')) return;   // 🔒 V1 mzdy (1.4.1)
     if (isMgrAuth) { try { await firebase.auth().signOut(); } catch (e) {} }   // zariadenie sa potom prihlási znova samo (uloženým heslom)
     me = ''; viewAs = ''; ls.del('cp_viewAs'); ls.del('cp_myname'); ls.set('waiter', JSON.stringify(''));
     ui = { mgrForm: false, err: '', shopOpen: false, accOpen: false, handDraft: '' };
@@ -693,10 +788,10 @@
           <div class="err">${esc(ui.err)}</div><button class="btn" style="width:100%" onclick="mgrLogin()">Prihlásiť vedúceho</button>
           <button class="link" onclick="ui.mgrForm=false;ui.err='';render()">‹ späť na zamestnanca</button>`
         : `<select id="lName" onchange="lPick(this.value)"><option value="">— vyber svoje meno —</option>${emps.map(e => `<option value="${esc(e.name)}">${esc(e.name)}</option>`).join('')}</select>
-          <input id="lCode" inputmode="numeric" placeholder="Tvoj kód (rovnaký ako v Smenách)" autocomplete="off" oninput="ui.lCode=this.value" onkeydown="if(event.key==='Enter')empLogin()">
-          <div class="err">${esc(ui.err)}</div><button class="btn" style="width:100%" onclick="empLogin()">Prihlásiť</button>
+          <input id="lCode" inputmode="numeric" maxlength="8" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="Tvoj kód (rovnaký ako v Smenách)" autocomplete="off" oninput="ui.lCode=this.value" onkeydown="if(event.key==='Enter')empLogin()"${ui.busy ? ' disabled' : ''}>
+          <div class="err">${esc(ui.err)}</div><button class="btn" style="width:100%" onclick="empLogin()"${ui.busy ? ' disabled' : ''}>${ui.busy ? 'Overujem…' : 'Prihlásiť'}</button>
           <button class="link" onclick="ui.mgrForm=true;ui.err='';render()">Prihlásiť ako vedúci</button>`}
-        </div>${devForget()}${installTile()}<footer>🏠 Úvod (index.html) · verzia 2026-12-08b</footer>`;
+        </div>${devForget()}${installTile()}<footer>🏠 Úvod (index.html) · verzia 2026-12-22</footer>`;
       // (2026-11-04) Rovnaký obsah sa neprekresľuje: iPhone po výbere zo zoznamu stratí fokus, focusout zavolá render() a nové políčka
       // by zmazali vybrané meno aj rozpísaný kód či heslo – zamestnanec sa potom nevedel prihlásiť. Keď sa obsah naozaj zmení, meno a kód vráti ui.
       homeHtml = '';
@@ -710,7 +805,7 @@
     loginHtml = '';
     // (2026-11-15) ⚙ Nastavenia – samostatná stránka, len vedúci (openSet)
     if (isMgr && ui.page === 'set') {
-      const html = head + setPageHtml() + `<footer>🏠 Úvod (index.html) · verzia 2026-12-08b</footer>`;
+      const html = head + setPageHtml() + `<footer>🏠 Úvod (index.html) · verzia 2026-12-22</footer>`;
       if (html !== homeHtml) { writeApp(app, html); homeHtml = html; }
       return;
     }
@@ -853,7 +948,7 @@
         <button class="tile" style="border-left-color:var(--muted)" onclick="openSet()"><span class="ic">⚙</span><span class="tx"><b>Nastavenia</b><span>Objednávky, Smeny, Rezervácie a prístupy zamestnancov – všetko na jednom mieste</span></span><span class="arr">›</span></button>`;
     }
     html += `<!-- pri nahrávaní na GitHub skontroluj: tento súbor = index.html (ÚVODNÁ stránka); Smeny = smeny.html -->
-      <footer>🏠 Úvod (index.html) · verzia 2026-12-08b</footer>`;
+      <footer>🏠 Úvod (index.html) · verzia 2026-12-22</footer>`;
     if (html !== homeHtml) { writeApp(app, html); homeHtml = html; }   // rovnaký obsah sa neprekresľuje (ťuknutie po skrytí klávesnice by sa stratilo)
   }
 
@@ -881,6 +976,8 @@
       const off = a.onAuthStateChanged(u => { off(); if (u) u.reload().catch(e => { if ((e && e.code) !== 'auth/network-request-failed' && a.currentUser && a.currentUser.uid === u.uid) a.signOut().catch(() => {}); }); });
     } } catch (e) {}
     const db = firebase.database();
+    db.ref('.info/connected').on('value', s => { netOk = s.val() === true; });   // 🔒 V1 mzdy (C1): prihlásenie kódom potrebuje internet
+    db.ref('.info/serverTimeOffset').on('value', s => { const v = s.val(); if (typeof v === 'number') srvOff = v; });
     // (2026-10-31) Dáta čítajú LEN prihlásené účty personálu (vedúci, zariadenie) – cudzí ich už nevidí. Odbery sa
     // preto pripoja až po prihlásení; po odhlásení ich Firebase zruší, preto ich zrušíme aj my a pri ďalšom prihlásení
     // (napr. zariadenie po odhlásení vedúceho) sa pripoja znova.
@@ -925,7 +1022,7 @@
         if (viewAs) { me = ''; viewAs = ''; ls.del('cp_viewAs'); ls.del('cp_myname'); ls.set('waiter', JSON.stringify('')); }   // režim 👁 bez vedúceho nesmie nechať cudzie meno
         try { await firebase.auth().signOut(); return; } catch (e) { u = null; }
       }
-      user = u; isMgrAuth = !!u && (u.email || '').toLowerCase() === MANAGER_EMAIL; authReady = true; applyView();
+      user = u; isMgrAuth = !!u && (u.email || '').toLowerCase() === MANAGER_EMAIL; authReady = true; mgrAuthNow = isMgrAuth; applyView();
       if (!u) {
         stopData();
         devAutoLogin(); return;

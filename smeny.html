@@ -86,6 +86,18 @@
     .icon-btn.danger{color:var(--red);border-color:#5a2a2a}
     .addrow{display:flex;gap:8px;margin-top:14px}
     .addrow input{flex:1;height:44px;background:#0d0f11;color:#fff;border:1px solid #55585c;padding:0 12px}
+    /* 🔒 V1 mzdy (C3b): okno kódu, počet číslic, zoznam nových kódov */
+    .cm-code{width:100%;height:48px;background:#0d0f11;color:#fff;border:1px solid #55585c;padding:0 13px;font-size:22px;font-weight:900;letter-spacing:.15em;margin:8px 0 4px}
+    .cm-lens{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0 4px}
+    .cm-lens .outline{padding:8px 12px;font-size:14px}
+    .cm-lens .outline.on{border-color:var(--yellow);box-shadow:inset 0 0 0 1px var(--yellow)}
+    .cm-err{color:var(--red);font-weight:700;font-size:14px;margin:6px 0}
+    .cm-warn{color:#f1e6b8;background:#241d10;border:1px solid #4a3a10;padding:8px 10px;font-size:13px;margin:6px 0}
+    .cm-note{color:var(--muted);font-size:12px;margin:6px 0}
+    .bl-row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #2a2d31;font-size:16px}
+    .bl-row b{font-weight:900;letter-spacing:.12em;color:var(--yellow)}
+    .mz-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #2a2d31;font-size:13px}
+    .rcode[data-rcode]{cursor:pointer}
 
     .bar{display:flex;align-items:center;justify-content:space-between;margin:34px 0 15px;flex-wrap:wrap;gap:10px}
     .bar h2{font-size:18px;margin:0}
@@ -380,6 +392,11 @@
       body.print-person>*:not(#personPrintArea){display:none !important}
       body.print-person #personPrintArea{display:block !important;position:static !important;background:#fff !important;color:#000 !important;padding:20px !important}
       body.print-person #personPrintArea *{color:#000 !important;background:transparent !important;border-color:#999 !important}
+      body.print-codes>*:not(#bulkListModal){display:none !important}
+      body.print-codes #bulkListModal{display:block !important;position:static !important;background:#fff !important;padding:0 !important}
+      body.print-codes #bulkListModal .box{background:#fff !important;color:#000 !important;border:none !important;box-shadow:none !important;max-width:none !important;width:auto !important;max-height:none !important;overflow:visible !important;padding:0 !important}
+      body.print-codes #bulkListModal .bl-actions{display:none !important}
+      body.print-codes #bulkListModal *{color:#000 !important;background:transparent !important;border-color:#999 !important}
     }
     .avtbl{border-collapse:collapse;font-size:13px;width:100%}
     .avtbl th,.avtbl td{border:1px solid #2c2f33;padding:6px 8px;text-align:center;white-space:nowrap}
@@ -497,6 +514,7 @@
 
   <main class="wrap">
     <div id="offlineBanner" class="offline-banner" hidden></div>
+    <div id="mgrBanner" hidden style="margin:0 0 12px"></div>
     <!-- ⚡ (2026-11-28) kým prídu dáta, namiesto prázdneho žltého pásu „Načítavam“ (prepíše ho prvé renderAll s dátami alebo výzva na prihlásenie zariadenia) -->
     <section class="hero" id="hero"><div><span class="tag">SMENY</span><h1>NAČÍTAVAM<span>SMENY…</span></h1></div></section>
 
@@ -633,6 +651,10 @@
           <div id="featList"></div>
         </div>
       </details>
+      <details class="more-day" id="mzBox" style="display:none;">
+        <summary>🔒 Kódy a sadzby</summary>
+        <div style="padding:0 12px 12px;" id="mzBody"></div>
+      </details>
     </section>
 
     </details>
@@ -681,7 +703,10 @@
     <details class="more-box" id="backupBox" style="display:none;">
       <summary id="backupSummary">💾 Záloha a obnova dát</summary>
       <section class="roster" id="backupSection">
-        <p class="sub" style="margin:0 0 10px;font-size:12px;">Záloha uloží všetko (dni, zamestnancov aj s kódmi, hodnotenia, nastavenia, výmeny a históriu) do jedného súboru. Súbor nikomu neposielaj, obsahuje kódy a hodnotenia.</p>
+        <p class="sub" style="margin:0 0 10px;font-size:12px;">Záloha uloží všetko (dni, zamestnancov, hodnotenia, nastavenia, výmeny a históriu) do jedného súboru. Súbor nikomu neposielaj, obsahuje hodnotenia.</p>
+        <p class="sub" id="backupTextOld" style="margin:0 0 10px;font-size:12px;">⚠ Záloha obsahuje aj prihlasovacie kódy a sadzby zamestnancov – nikomu ju neposielaj a na zdieľanom zariadení ju po uložení zmaž.</p>
+        <p class="sub" id="backupTextVault" hidden style="margin:0 0 10px;font-size:12px;">Záloha obsahuje smeny a zamestnancov bez kódov a sadzieb. Kódy a sadzby pridáš zaškrtnutím „aj kódy a sadzby“ – takú zálohu nikomu neposielaj a na zdieľanom zariadení ju po uložení zmaž.</p>
+        <div id="backupSecretRow" hidden><label class="check" style="margin:0 0 10px;"><input type="checkbox" id="backupSecret"> aj kódy a sadzby</label></div>
         <div class="manage-row">
           <button class="primary small" id="backupBtn" style="width:auto;padding:0 16px;">⬇ Stiahnuť zálohu</button>
           <button class="outline" id="restoreBtn">⬆ Obnoviť zo zálohy</button>
@@ -725,7 +750,7 @@
     <div class="legend" id="legend"></div>
     <footer>Každý deň je otvorený na prihlásenie, kým ho vedúci nezavrie. Potom už zmeny robí iba vedúci.
       <!-- pri nahrávaní na GitHub skontroluj: tento súbor = smeny.html (Smeny); index.html je úvodná stránka; pri každej úprave zmeň dátum -->
-      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-08b· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
+      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-22· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
   </main>
 
   <!-- všetky nastavenia vedúceho pokope (tlačidlo ⚙ Nastavenia hore); obsah #settingsSection sa sem presunie pri štarte -->
@@ -1264,6 +1289,58 @@
     </div>
   </div>
 
+  <!-- 🔒 V1 mzdy (C3b): okno kódu ➕/🔑 – kód sa nikde neukladá, okno sa po zavretí vyčistí -->
+  <div class="modal" id="codeModal">
+    <div class="box">
+      <button class="close" data-close>×</button>
+      <h2 id="cmTitle" style="text-transform:none">🔑 Nový kód</h2>
+      <p class="sub">Kód je vygenerovaný náhodne. Môžeš ho prepísať vlastným (4 až 8 číslic) – len keď obrazovku nikto iný nevidí – alebo zvoliť iný počet číslic. Nepoužívaj PIN z platobnej karty ani z mobilu, iný kód, ktorý zamestnanec používa inde, ani jeho kód spred zapnutia ochrany (🔒). Kód platí, až keď appka ukáže „Pridané. Kód pre …“ alebo „Nový kód pre …“.</p>
+      <input class="cm-code" id="cmCode" type="text" inputmode="numeric" maxlength="16" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" data-lpignore="true" data-1p-ignore data-form-type="other" aria-label="Kód">
+      <div class="cm-err" id="cmErr" hidden></div>
+      <button class="outline" id="cmWho" hidden style="padding:6px 10px;font-size:13px">Kto ho má?</button>
+      <p class="cm-note" id="cmWhoText" hidden></p>
+      <div class="cm-lens" id="cmLens"><span class="sub">Počet číslic:</span><button class="outline" data-cmlen="4">4</button><button class="outline" data-cmlen="5">5</button><button class="outline" data-cmlen="6">6</button><button class="outline" data-cmlen="7">7</button><button class="outline" data-cmlen="8">8</button><button class="outline" id="cmNew">🎲 Iný</button></div>
+      <p class="cm-note">Počet, ktorý tu zvolíš, sa po uložení kódu zapamätá na všetkých zariadeniach. Vlastný kód inej dĺžky ho nezmení.</p>
+      <div class="cm-warn" id="cmWarn" hidden>⚠ Kratší kód sa dá ľahšie uhádnuť. Kto skúša 10× denne, uhádne za rok 4-miestny kód asi so 40–45 % šancou (skoro každý druhý), 5-miestny asi so 4 %, 6-miestny asi s 0,5 %. Odporúčame 6 číslic.</div>
+      <p class="cm-note" id="cmOld" hidden>Ochrana kódov (⚙ → 🔒) ešte nie je zapnutá – tento kód si môže pozrieť každý, kto má prístup k zariadeniu. Vlastný kód zadávaj radšej až po zapnutí ochrany.</p>
+      <p class="cm-note" id="cmLenNote" hidden></p>
+      <div class="bulk-actions">
+        <button class="primary" id="cmSave">Uložiť</button>
+        <button class="outline" data-close>Zrušiť</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🔒 V1 mzdy (C3b): „🔑 Nové kódy všetkým“ (len v trezore) -->
+  <div class="modal" id="bulkCodeModal">
+    <div class="box">
+      <button class="close" data-close>×</button>
+      <h2 style="text-transform:none">🔑 Nové kódy všetkým</h2>
+      <p class="sub" id="bcText"></p>
+      <div class="cm-lens" id="bcLens"><span class="sub">Počet číslic:</span><button class="outline" data-bclen="4">4</button><button class="outline" data-bclen="5">5</button><button class="outline" data-bclen="6">6</button><button class="outline" data-bclen="7">7</button><button class="outline" data-bclen="8">8</button></div>
+      <p class="cm-note">Počet, ktorý tu zvolíš, sa po vytvorení kódov zapamätá na všetkých zariadeniach.</p>
+      <div class="cm-warn" id="bcRisk" hidden></div>
+      <p class="cm-note" id="bcLenNote" hidden></p>
+      <div class="bulk-actions">
+        <button class="primary" id="bcGo">🔑 Dať nové kódy</button>
+        <button class="outline" data-close>Zrušiť</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🔒 V1 mzdy (C3b): zoznam nových kódov – ukáže sa len raz; zavrieť len tlačidlom (nie Späť ani ťuk mimo) -->
+  <div class="modal" id="bulkListModal" data-noclose>
+    <div class="box">
+      <h2 style="text-transform:none">🔑 Nové kódy</h2>
+      <p class="sub" style="color:var(--red);font-weight:700">Tento zoznam nikde neukladaj ani neposielaj.</p>
+      <div id="blList"></div>
+      <div class="bulk-actions bl-actions">
+        <button class="primary" id="blPrint">🖨 Vytlačiť</button>
+        <button class="outline" id="blDone">Hotovo – zavrieť</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-host" id="toastHost"></div>
 
 <script>
@@ -1294,6 +1371,338 @@
   let db=null, dbAvailable=false;
   let schedule={days:{}}, employees={list:[]};
   let scheduleLoaded=false, employeesLoaded=false;
+// ----- 🔒 V1 mzdy (C1): napojenie spoločných funkcií na Smeny -----
+let netSeen=false;               // prišla prvá správa .info/connected
+const netOnline=()=>netSeen && !offlineMode && netConnected;
+const srvNow=()=>Date.now()+(srvOffset||0);
+let mgrAuthNow=false, reloadOnNet=false, loginBusy=false;
+const mzList=()=>employees.list, mzPaint=()=>{ paintMgrBanner(); paintMzBox(); }, mzToast=(m,ms)=>showToast(m,ms), mzIsV=()=>manager;
+const mzLive=()=>employeesLoaded && !offlineFromCache, mzAsk=true, mzAfterVault=()=>{};   // (C4) živý zoznam zamestnancov; Smeny sa v S2 raz opýtajú na zapnutie ochrany
+function closeCodeWindows(){     // (C3b) zavrie a vyčistí okná kódov – pri odhlásení V, 👁 a strate práv vedúceho
+  ['codeModal','bulkCodeModal','bulkListModal'].forEach(id=>{ const m=document.getElementById(id); if(m) m.classList.remove('open'); });
+  codeModalClear(); bulkClear(); bulkListClear();
+}
+// ===== 🔒 V1 mzdy: spoločné funkcie kódov – rovnaká kópia v objednavky.html, smeny.html a index.html (SPEC-MZDY 1.1–1.4) =====
+// Kód sa nikde neukladá, neloguje ani nevypisuje (1.10). Značka v zozname = kód je v trezore mgr/emp a overí ho orákulum mgr/try (1.3).
+const mzDb = () => firebase.database();
+const isMarker = c => typeof c === 'string' && /^-[A-Za-z0-9]{20,40}$/.test(c);
+const isPushId = s => typeof s === 'string' && /^-[A-Za-z0-9_-]{19}$/.test(s);
+function newMarker() {           // 24 náhodných znakov, pre každého zamestnanca iná
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', b = new Uint8Array(24);
+  crypto.getRandomValues(b); return '-' + Array.from(b, x => A[x % 62]).join('');
+}
+const isPermErr = e => String((e && (e.code || e.message)) || '').toUpperCase().includes('PERMISSION');
+const TIMEOUT = {};
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(TIMEOUT), ms))]);
+let codeLimitUntil = 0;          // čas servera, odkedy sa meno s 10 zlými pokusmi znova prihlási (len pre text hlášky)
+async function codeOracle(id, typed) {   // zariadenie (nie V): zapíše pokus do mgr/try/{id}, pravidlá pustia s/ok len pri správnom kóde (1.3)
+  if (!netOnline()) return 'offline';
+  const TS = firebase.database.ServerValue.TIMESTAMP;
+  const end = Date.now() + 15000;
+  const lim = () => Math.max(1, Math.min(8000, end - Date.now()));
+  const ref = mzDb().ref('mgr/try/' + id), sRef = ref.child('s');
+  const read = () => withTimeout(sRef.once('value'), lim()).then(x => x.val());
+  const plans = s => {
+    const fresh = { n: 1, w: TS };
+    if (!s || typeof s.w !== 'number') return [fresh];
+    const cont = { n: (Number(s.n) || 0) + (s.ok === true ? 0 : 1), w: s.w };
+    return srvNow() < s.w + 864e5 ? [cont, fresh] : [fresh, cont];
+  };
+  let done = false, over = false, t0 = 0;
+  try {
+    let s = await read(), todo = plans(s), writes = 0;
+    while (todo.length && writes < 3 && !done) {
+      if (end - Date.now() < 500) return 'slow';
+      const p = todo.shift();
+      if (p.n > 10) { over = true; codeLimitUntil = s.w + 864e5; continue; }
+      writes++; t0 = Date.now();
+      try { await withTimeout(ref.set({ c: typed, s: { t: TS, n: p.n, w: p.w } }), lim()); done = true; }
+      catch (e) {
+        if (e === TIMEOUT) return 'slow';
+        if (!isPermErr(e)) return 'err';
+        const s2 = await read();
+        if (JSON.stringify(s2) !== JSON.stringify(s)) { s = s2; todo = plans(s); }
+      }
+    }
+  } catch (e) { return e === TIMEOUT ? 'slow' : 'err'; }
+  if (!done) return over ? 'limit' : 'err';
+  if (end - Date.now() < 500) return 'slow';
+  try { await withTimeout(sRef.child('ok').set(true), lim()); return 'ok'; }
+  catch (e) { return e === TIMEOUT ? 'slow' : !isPermErr(e) ? 'err' : (Date.now() - t0 > 8000 ? 'slow' : 'bad'); }
+}
+async function checkEmpCode(e, typed) {   // ok | bad | nocode | format | limit | offline | slow | err (1.2, 1.4)
+  typed = String(typed == null ? '' : typed).trim();
+  const c = e ? e.code : undefined;
+  if (c === undefined || c === null || String(c).trim() === '') return 'nocode';
+  if (!isMarker(c)) return String(c) === typed ? 'ok' : 'bad';      // starý režim – presne ako doteraz
+  if (!isPushId(e.id)) return 'err';
+  if (!/^[0-9]{4,8}$/.test(typed)) return 'format';
+  if (mgrAuthNow) {                                                  // V: lokálne voči mgr/emp/{id}/code
+    let real = mgrSec.st === 'ok' && mgrSec.emp ? (mgrSec.emp[e.id] || {}).code : undefined;
+    if (real === undefined) {
+      if (!netOnline()) return 'offline';
+      try { real = (await withTimeout(mzDb().ref('mgr/emp/' + e.id + '/code').once('value'), 8000)).val(); }
+      catch (x) { return x === TIMEOUT ? 'slow' : 'err'; }
+    }
+    return real == null ? 'nocode' : String(real) === typed ? 'ok' : 'bad';
+  }
+  return codeOracle(e.id, typed);
+}
+const MZ_DAYS = ['ne', 'po', 'ut', 'st', 'št', 'pi', 'so'];
+function srvClock(t, day) {      // čas servera → „16:05 (ut 16. 12.)“; day = aj skratka dňa (bez nej „16:05 (16. 12.)“)
+  const d = new Date(t - (srvNow() - Date.now())), p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ' (' + (day ? MZ_DAYS[d.getDay()] + ' ' : '') + d.getDate() + '. ' + (d.getMonth() + 1) + '.)';
+}
+function codeMsg(r) {
+  switch (r) {
+    case 'bad': return 'Nesprávny kód.';
+    case 'nocode': return 'Nemáš pridelený kód – ozvi sa vedúcemu.';
+    case 'format': return 'Kód má 4 až 8 číslic.';
+    case 'limit': return 'Príliš veľa nesprávnych pokusov pre toto meno. ' + (codeLimitUntil ? 'Prihlásiť sa dá znova o ' + srvClock(codeLimitUntil, true) + ', alebo nech vedúci pokusy vynuluje.' : 'Skús neskôr, alebo nech vedúci pokusy vynuluje.');
+    case 'offline': return 'Na prihlásenie kódom treba internet – skús znova, keď sa pripojíš.';
+    case 'slow': return 'Pomalé spojenie – skús znova.';
+    default: return 'Prihlásenie sa nepodarilo. Ak sa to opakuje, ozvi sa vedúcemu (možno nemáš pridelený kód).';
+  }
+}
+// ===== koniec spoločných funkcií kódov =====
+// ===== 🔒 V1 mzdy: trezor kódov a sadzieb u vedúceho – rovnaká kópia v objednavky.html a smeny.html (SPEC-MZDY 1.2) =====
+let rulesMzdy = null;                      // null = nevieme, true = D1 je zverejnené, false = nie je
+function probeMzdy() {
+  let p; try { p = mzDb().ref('rv/mzdy1').once('value'); } catch (e) { return Promise.resolve(); }   // Firebase ešte nie je (napr. Smeny z kópie)
+  return p
+    .then(() => { rulesMzdy = true;
+                  if (mgrAuthNow && mgrSec.st === 'denied') { detachMgr(); attachMgr(); } },   // pravidlá zverejnené po 'denied' → pripojiť znova
+          e => { if (isPermErr(e)) rulesMzdy = false; })                                     // chyba siete stav nemení
+    .then(() => { mgrSec.ver++; mzPaint(); vaultSoon('probe'); });          // (C4) po zverejnení pravidiel sa ochrana zapne/opraví bez obnovenia stránky
+}
+let mgrSec = { st: 'none', emp: null, try: null, state: null, ver: 0 };   // st: none | wait | ok | denied; len v pamäti (1.10)
+let mgrRefs = [], mgrGot = {}, trySig = '', tryTimer = null;
+function attachMgr() {                   // volať pri každej zmene auth
+  if (!mgrAuthNow) return detachMgr();
+  if (mgrSec.st !== 'none') return;
+  mgrSec.st = 'wait'; mgrGot = {};
+  const deny = () => { detachMgr(); mgrSec.st = 'denied'; mzPaint(); };   // ktorýkoľvek odber zamietnutý
+  const sub = (key, cb) => { const r = mzDb().ref('mgr/' + key); r.on('value', cb, deny); mgrRefs.push(r); };
+  const main = (key, val) => { mgrSec[key] = val; mgrGot[key] = true;
+    if (mgrGot.emp && mgrGot.state) { mgrSec.st = 'ok'; mgrSec.ver++; vaultSoon('mgr'); mzPaint(); } };
+  sub('emp',   s => main('emp', s.val() || {}));                          // kódy a sadzby
+  sub('state', s => main('state', s.val() || null));                      // v, migr, fix, off, codeAt, wageAt
+  sub('try',   s => { mgrSec.try = s.val() || {}; trySoon(); });          // pokusy: bez ver++ a bez vaultSoon
+}
+function trySoon() { if (tryTimer) return; tryTimer = setTimeout(() => { tryTimer = null;   // každý pokus na tablete mení mgr/try: prekresliť najviac raz za 2 s, ale vždy do 2 s (aj keď pokusy chodia bez prestávky)
+  const sig = trySigOf(); if (sig !== trySig) { trySig = sig; mzPaint(); } }, 2000); }
+const trySigOf = () => Object.keys(mgrSec.try || {}).map(id => { const t = tryInfo(id); return t ? id + ':' + t.fails + ':' + t.until + ':' + t.blocked : ''; }).join('|');
+function detachMgr() { mgrRefs.forEach(r => r.off()); mgrRefs = []; mgrGot = {}; clearTimeout(tryTimer); tryTimer = null; trySig = '';
+  mgrSec = { st: 'none', emp: null, try: null, state: null, ver: mgrSec.ver + 1 }; }
+function tryInfo(id) {                   // len V: stav pokusov jedného človeka pre ⚙ 🔒 a banner (1.8)
+  const s = mgrSec.try && mgrSec.try[id] && mgrSec.try[id].s;
+  if (!s || typeof s.w !== 'number' || srvNow() >= s.w + 864e5) return null;   // bez pokusov alebo okno uplynulo
+  const n = Number(s.n) || 0, ok = s.ok === true;
+  return { fails: n - (ok ? 1 : 0), last: s.t, until: s.w + 864e5, blocked: n >= 10 && !ok };
+}
+const listVault = () => (mzList() || []).some(e => e && isMarker(e.code));
+const vaultOn   = () => rulesMzdy === true && mgrSec.st === 'ok' && !!mgrSec.state && mgrSec.state.v === 1 && !mgrSec.state.off;
+const vaultWanted = e => listVault() || vaultOn() || !!(e && isMarker(e.code));   // podľa dát: zápis kódu a sadzby patrí do trezoru; vaultOn = ochrana je zapnutá, ale značku zatiaľ nemá nikto (P6)
+function vaultWriteBlock() {             // '' = do trezoru sa dá zapísať; inak text toastu
+  if (mgrSec.st === 'ok') return '';
+  return mgrSec.st === 'denied' ? '⚠ Pravidlá Firebase nepustia zápis kódov a sadzieb – pozri návod alebo obnov stránku.'
+                                : '⏳ Kódy a sadzby sa ešte načítavajú – skús o chvíľu.';
+}
+const wageReady = () => mgrSec.st === 'ok' || !listVault();
+function wageOf(e) {                     // jediný zdroj sadzby pre všetky výpočty
+  if (!e) return 0;
+  if (e.wage !== undefined && e.wage !== null) return e.wage || 0;          // starý režim, pred opravou – ako dnes (e.wage || 0)
+  if (!listVault() && !vaultOn()) return 0;                                 // starý režim alebo po rollbacku: trezor sa neberie (P6)
+  const s = e.id && mgrSec.emp && mgrSec.emp[e.id];
+  return (s && s.wage) || 0;
+}
+setInterval(() => { if (mgrAuthNow) probeMzdy(); }, 6e5);   // sonda každých 10 minút, kým je prihlásený V
+const mzEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function mgrBannerHtml() {               // varovanie o pravidlách a zablokované prihlásenia (1.2)
+  let h = '';
+  if (mgrAuthNow && listVault() && (rulesMzdy === false || mgrSec.st === 'denied'))
+    h += '<div style="background:#c62828;color:#fff;font-weight:700;padding:10px 12px;border-radius:8px;margin-bottom:6px">⚠ Pravidlá Firebase nepodporujú prihlásenie kódom – zamestnanci sa neprihlásia. Zverejni znova pravidlá krok 1 podľa návodu – kódy a sadzby sa nestratili.</div>';
+  if (mzIsV() && mgrSec.st === 'ok') {
+    const list = mzList() || [];
+    Object.keys(mgrSec.try || {}).forEach(id => {
+      if (!isPushId(id)) return;
+      const e = list.find(x => x && x.id === id), t = e && tryInfo(id);
+      if (!t) return;
+      if (t.blocked) h += '<div style="background:#5d4037;color:#fff;padding:8px 12px;border-radius:8px;margin-bottom:6px">🔒 ' + mzEsc(e.name) + ' má zablokované prihlásenie do ' + srvClock(t.until, false) + ' – <button onclick="mzResetTry(\'' + id + '\')" style="background:#fff;color:#5d4037;border:0;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer">Vynulovať pokusy</button></div>';
+      else if (t.fails >= 5) h += '<div style="color:#9aa0a6;font-size:13px;margin-bottom:6px">' + mzEsc(e.name) + ': ' + t.fails + ' zlých pokusov za 24 h</div>';
+    });
+  }
+  return h + vaultBannerHtml();          // (C4) presun zlyhal, rovnaké mená, iná hodnota v zozname
+}
+function mzResetTry(id) {
+  if (!isPushId(id)) return;
+  const e = (mzList() || []).find(x => x && x.id === id), n = e ? e.name : '';
+  mzDb().ref('mgr/try/' + id).remove()
+    .then(() => mzToast('Pokusy vynulované – ' + n + ' sa môže prihlásiť'), () => mzToast('⚠ Pokusy sa nepodarilo vynulovať – skús znova.'));
+}
+function paintMgrBanner() {
+  const el = document.getElementById('mgrBanner'); if (!el) return;
+  const h = mgrBannerHtml();
+  if (el.dataset.h === h) return;
+  el.dataset.h = h; el.innerHTML = h; el.hidden = !h;
+}
+// ----- (C4) presun kódov a sadzieb do trezoru, oprava po starých appkách (SPEC-MZDY 1.11) -----
+const toWage = x => typeof x === 'number' ? x : Number(String(x).trim().replace(',', '.'));
+function vaultPlan(L0, V0, idByName, ST0) {               // čo presunúť do trezoru – oprava, zapnutie (1.11.2) aj zálohy v3 (1.9); ST0 = mgr/state (S6: codeAt, wageAt)
+  const CA = (ST0 && ST0.codeAt) || {}, WA = (ST0 && ST0.wageAt) || {};
+  const plan = { mgr: {}, ids: {}, noCode: [], dropped: [], badWage: [], dupNames: [], orphans: [],
+                 stale: [], staleCode: {}, staleWage: {}, todo: false };
+  const seen = new Set(), names = new Set();
+  for (const k of Object.keys(L0 || {})) {
+    const e = L0[k]; if (!e || typeof e !== 'object') continue;
+    if (names.has(e.name)) plan.dupNames.push(e.name); names.add(e.name);
+    const id0 = isPushId(e.id) ? e.id : (idByName && idByName[e.name]), id = id0 && !seen.has(id0) ? id0 : mzDb().ref('employees/list').push().key;   // P12: rovnaké id druhýkrát → nové
+    if (id !== e.id) { plan.ids[k] = { id, name: e.name, old: e.id }; plan.todo = true; }
+    seen.add(id);
+    const sec = V0[id] || {};
+    if (!isMarker(e.code)) {
+      const c = e.code == null ? '' : String(e.code).trim();
+      if (e.code !== undefined) plan.todo = true;
+      if (/^[0-9]{4,8}$/.test(c)) {
+        if (sec.code === c) {}                                                     // už je v trezore
+        else if (CA[id] && sec.code) { plan.staleCode[id] = c; plan.stale.push({ name: e.name, what: 'code' }); }   // S6
+        else { plan.mgr[`mgr/emp/${id}/code`] = c; plan.mgr[`mgr/try/${id}`] = null; }
+      } else { if (c) plan.dropped.push(e.name); if (!sec.code) plan.noCode.push(e.name); }   // dropped = neplatný kód sa zmaže
+    } else if (!sec.code) plan.noCode.push(e.name);
+    if (e.wage !== undefined && e.wage !== null) {
+      plan.todo = true;
+      const w = e.wage === '' ? undefined : toWage(e.wage);                       // undefined = bez sadzby
+      if (w !== undefined && !(isFinite(w) && w >= 0 && w <= 1000)) plan.badWage.push(e.name);
+      else if (w === sec.wage) {}                                                  // už je v trezore
+      else if (WA[id]) { plan.staleWage[id] = e.wage; plan.stale.push({ name: e.name, what: 'wage', list: w, vault: sec.wage }); }   // S6
+      else plan.mgr[`mgr/emp/${id}/wage`] = w === undefined ? null : w;
+    }
+  }
+  plan.orphans = Object.keys(V0).filter(id => !seen.has(id));
+  plan.orphans.forEach(id => { plan.mgr[`mgr/emp/${id}`] = null; plan.mgr[`mgr/try/${id}`] = null;
+    if (CA[id]) plan.mgr[`mgr/state/codeAt/${id}`] = null; if (WA[id]) plan.mgr[`mgr/state/wageAt/${id}`] = null; });
+  return plan;
+}
+function listToVault(cur, plan, V1) {    // transakcia zoznamu (1.11.5): kód → značka, sadzba preč; čokoľvek nesedí s trezorom → undefined = zrušiť a naplánovať znova
+  if (cur == null) return cur;
+  const out = Array.isArray(cur) ? cur.slice() : Object.assign({}, cur);
+  for (const k of Object.keys(out)) {
+    const e = out[k]; if (!e || typeof e !== 'object') continue;
+    const n = Object.assign({}, e), p = plan.ids[k];
+    const id = p && p.name === n.name && (!isPushId(n.id) || n.id === p.old) ? p.id : (isPushId(n.id) ? n.id : null);
+    if (!id) return;
+    n.id = id;
+    const sec = V1[id] || {};
+    if (!isMarker(n.code)) {
+      const c = n.code == null ? '' : String(n.code).trim();
+      if (c && sec.code === c) n.code = newMarker();
+      else if (!/^[0-9]{4,8}$/.test(c)) delete n.code;
+      else if (plan.staleCode[id] === c) n.code = newMarker();
+      else return;
+    }
+    if (n.wage !== undefined) {
+      const w = n.wage === '' || n.wage === null ? null : toWage(n.wage);
+      const ok = w === null ? sec.wage === undefined : (!(isFinite(w) && w >= 0 && w <= 1000) || sec.wage === w);
+      if (!ok && !(id in plan.staleWage && plan.staleWage[id] === n.wage)) return;
+      delete n.wage;
+    }
+    out[k] = n;
+  }
+  return out;
+}
+let vaultBusy = false, vaultFails = 0, vaultLast = 0, vaultT = null, vaultAsked = false, vaultStale = null;
+const vaultCanRun = () => mgrAuthNow && mzIsV() && netOnline() && mzLive() && rulesMzdy === true && mgrSec.st === 'ok' && !vaultBusy && vaultFails < 3;
+function vaultWhyNot() {                 // prečo sa ochrana teraz nedá zapnúť (K1), v tomto poradí
+  if (!netOnline()) return 'Bez internetu sa ochrana zapnúť nedá.';
+  if (rulesMzdy !== true) return 'Pravidlá Firebase ešte nie sú zverejnené (krok 1 v návode).';
+  if (mgrSec.st === 'denied') return 'Pravidlá sa práve zmenili – o chvíľu to skús znova, prípadne obnov stránku.';
+  if (mgrSec.st !== 'ok') return '⏳ Ešte sa načítava – skús o chvíľu.';
+  if (vaultBusy) return '⏳ Presun práve prebieha…';
+  if (vaultFails >= 3) return 'Presun 3× zlyhal – obnov stránku.';
+  return '⏳ Ešte sa načítava – skús o chvíľu.';
+}
+function vaultSoon() {                   // najviac raz za 2 s, ale vždy do 2 s (ako trySoon – Objednávky prekresľujú bez prestávky, debounce by nevystrelil)
+  if (vaultT) return;
+  vaultT = setTimeout(() => { vaultT = null; vaultTick().catch(() => {}); }, 2000);
+}
+function vaultTick() {                   // Smeny v S2: raz za reláciu otázka na zapnutie; inak oprava (len keď je ochrana zapnutá)
+  const st = mgrSec.state || {};
+  if (mzAsk && !vaultAsked && vaultCanRun() && !st.off && st.v !== 1 && !listVault()) { vaultAsked = true; return empVaultSync(true); }
+  return empVaultSync(false);
+}
+function vaultConfirmText(plan, n) {     // otázka pred zapnutím (1.11.3)
+  const u = a => [...new Set(a)].join(', ');
+  let t = '🔒 Zapnúť ochranu kódov a sadzieb?\n\n' +
+    'Prihlasovacie kódy a hodinové sadzby ' + (n === 1 ? '1 zamestnanca' : n + ' zamestnancov') + ' sa presunú tam, kam vidí len vedúci. ' +
+    'Kódy ostávajú rovnaké – zamestnanci sa prihlasujú ako doteraz. ' +
+    'Tablety a mobily ich už neprečítajú; kód pri prihlásení overí Firebase (treba internet). ' +
+    'Pri výpadku internetu sa na tabletoch nedá prihlásiť ani vystriedať kódom; kto je prihlásený, ostáva prihlásený.\n\n' +
+    'Po zapnutí obnov stránku (Úvod, Smeny, Objednávky) na všetkých tabletoch a mobiloch. ' +
+    'Staré otvorené stránky píšu „Nesprávny kód“ aj pri správnom kóde a vedúcemu by ukazovali hodinovky 0 € – stačí ich obnoviť. ' +
+    'Povedz to aj zamestnancom pre ich mobily.';
+  if (plan.noCode.length || plan.badWage.length) t += '\n';
+  if (plan.noCode.length) t += '\nBez platného kódu (neprihlásia sa, kým im nedáš 🔑 Nový kód): ' + u(plan.noCode);
+  if (plan.badWage.length) t += '\nNeplatná sadzba (nastav ju znova v Objednávkach → Nastavenia): ' + u(plan.badWage);
+  return t + '\n\nPotom môžeš v ⚙ → 🔒 dať všetkým nové kódy (odporúčané, nie povinné).\nVrátiť sa to dá v Smenách → ⚙ → 🔒 Kódy a sadzby.';
+}
+async function empVaultSync(first, reenable) {   // (1.11.2) first = zapnutie s otázkou (len Smeny), reenable = 🔒 znova po ↩; inak oprava
+  if (!vaultCanRun()) { if (first) mzToast(vaultWhyNot(), 4000); return; }
+  const st = mgrSec.state || {};
+  if (st.off && !reenable) return;
+  const on = !st.off && (st.v === 1 || listVault());
+  if (!on && !first) return;                                  // ochrana nie je zapnutá – bez otázky sa nič nepresúva
+  if (!first && Date.now() - vaultLast < 60000) return vaultSoon();   // oprava najviac raz za minútu
+  const D = mzDb(), TS = firebase.database.ServerValue.TIMESTAMP, get = p => withTimeout(D.ref(p).once('value'), 15000).then(s => s.val());
+  vaultBusy = true; vaultLast = Date.now();
+  try {
+    const ST0 = (await get('mgr/state')) || {}, V0 = (await get('mgr/emp')) || {}, L0 = await get('employees/list');   // trezor pred zoznamom (1.11.8)
+    const plan = vaultPlan(L0, V0, null, reenable ? {} : ST0);
+    if (on && !plan.todo && !plan.orphans.length) {           // nie je čo opraviť (po páde pred zápisom stavu ho len dopíše)
+      if (ST0.v !== 1) await withTimeout(D.ref('mgr/state').update({ v: 1, migr: ST0.migr || TS, fix: TS }), 15000);
+      vaultFails = 0;
+      if (first) mzToast('🔒 Ochrana kódov a sadzieb už je zapnutá.');
+      return;
+    }
+    if (first && !confirm(vaultConfirmText(plan, Object.values(L0 || {}).filter(e => e && typeof e === 'object').length))) return;
+    if (reenable) await withTimeout(D.ref('mgr/state').update({ off: null, codeAt: null, wageAt: null }), 15000);
+    if (Object.keys(plan.mgr).length) await withTimeout(D.ref().update(plan.mgr), 15000);   // jeden zápis, len cesty mgr/… (1.11.4)
+    const V1 = (await get('mgr/emp')) || {};
+    const res = await D.ref('employees/list').transaction(cur => listToVault(cur, plan, V1), undefined, false);   // bez časového limitu, opakovateľná
+    if (!res.committed) throw new Error('list-aborted');
+    await withTimeout(D.ref('mgr/state').update({ v: 1, migr: ST0.migr || TS, fix: TS }), 15000);
+    vaultFails = 0;
+    if (first) mzToast('🔒 Ochrana kódov a sadzieb je zapnutá. Obnov stránku na všetkých tabletoch a mobiloch.', 6000);
+    else if (plan.dropped.length) mzToast('Bez platného kódu: ' + plan.dropped.join(', ') + ' – daj 🔑 Nový kód', 6000);
+    if (plan.stale.length) showVaultStaleNote(plan.stale);
+  } catch (e) {
+    if (first) mzToast('⚠ Zapnutie ochrany sa nepodarilo – skús znova.', 4000);
+    if (++vaultFails >= 3) showVaultFailBanner(); else vaultSoon();
+  } finally { vaultBusy = false; mzAfterVault(); }
+}
+function showVaultStaleNote(stale) { vaultStale = stale; mzPaint(); }   // S6: v zozname bola iná hodnota než v trezore – platí trezor
+function mzStaleOff() { vaultStale = null; mzPaint(); }
+function showVaultFailBanner() { mzPaint(); }                          // banner podľa vaultFails ≥ 3 (do obnovenia stránky)
+function vaultBannerHtml() {             // len V (do #mgrBanner)
+  if (!mzIsV()) return '';
+  const box = (bg, t, at) => '<div ' + (at || '') + 'style="background:' + bg + ';color:#fff;font-weight:700;padding:10px 12px;border-radius:8px;margin-bottom:6px' + (at ? ';cursor:pointer' : '') + '">' + t + '</div>';
+  let h = '';
+  if (vaultFails >= 3) h += box('#c62828', '⚠ Kódy a sadzby sa nepodarilo presunúť do trezoru – obnov stránku. Ak sa to opakuje, ozvi sa správcovi appky.');
+  if (listVault() || vaultOn()) {
+    const seen = new Set(), dup = new Set();
+    (mzList() || []).forEach(e => { if (!e || typeof e !== 'object' || !e.name) return; if (seen.has(e.name)) dup.add(e.name); seen.add(e.name); });
+    if (dup.size) h += box('#ef6c00', '⚠ Dvaja zamestnanci s rovnakým menom: ' + mzEsc([...dup].join(', ')) + ' – premenuj jedného v Smenách.');
+  }
+  if (vaultStale && vaultStale.length) {
+    const eur = w => String(w).replace('.', ',') + ' €/h';
+    const t = vaultStale.map(x => x.what === 'wage'
+      ? x.name + ': ' + (typeof x.vault === 'number' ? 'sadzba ' + eur(x.vault) : 'bez sadzby') + ' (v zozname ' + (typeof x.list === 'number' ? 'bolo ' + eur(x.list) : 'bez sadzby') + ')'
+      : x.name + ': kód (vidíš ho v Smenách)');
+    h += box('#ef6c00', '⚠ Pri ' + mzEsc([...new Set(vaultStale.map(x => x.name))].join(', ')) + ' bola v zozname iná hodnota, než akú si nastavil v novej appke (stará otvorená stránka alebo stará záloha). ' +
+      'Platí hodnota z trezoru: ' + mzEsc(t.join('; ')) + '. Ak bola správna hodnota zo zoznamu, nastav ju znova v novej appke. <u>Zavrieť</u>', 'onclick="mzStaleOff()" ');
+  }
+  return h;
+}
+// ===== koniec trezoru kódov a sadzieb =====
   let myName = localStorage.getItem('cp_myname') || '';
   let manager = false;
   // (2026-10-16) "👁 zobrazenie ako zamestnanec" – zapína sa na úvodnej stránke (cp_viewAs). Platí len, keď je
@@ -1421,7 +1830,435 @@
     });
     return { days, bad, fixed };
   }
-  function randomCode(){ return String(Math.floor(1000+Math.random()*9000)); }
+  // ----- 🔒 V1 mzdy (C3b): kódy 4–8 číslic, spoločný počet settings/codeLen (SPEC-MZDY 1.8; blok overený v Node, navrh-kody-dlzka-vsade.md 3.9) -----
+  const CODE_LEN_DEFAULT = 6;
+  // Počet číslic nových kódov je spoločný pre všetky zariadenia: settings/codeLen = číslo 4–8 (rozhodnutie 19. 12.).
+  // Mení ho len V (pravidlá: settings .write = len vedúci); kód sa tam nikdy neukladá. Chýba alebo je zlý → 6.
+  const normCodeLen = v => Number.isInteger(v) && v >= 4 && v <= 8 ? v : CODE_LEN_DEFAULT;   // text "7" → 6
+  let codeLenDb = CODE_LEN_DEFAULT, codeLenSt = 'wait';   // 'wait' = ešte neprišiel, 'ok', 'err' = odber zlyhal (platí 6)
+  function codeLenSub() {                       // v startData() za odberom settings/hubAccess; mimo cfgGot, CFG_GET aj cp_cache_v1
+    sub(rtdb.ref('settings/codeLen'),
+      snap => { codeLenDb = normCodeLen(snap.val()); codeLenSt = 'ok'; },
+      () => { codeLenDb = CODE_LEN_DEFAULT; codeLenSt = 'err'; });
+  }
+  function codeLenStop() { codeLenDb = CODE_LEN_DEFAULT; codeLenSt = 'wait'; }   // v stopData()
+  function codeLenPref() { return codeLenDb; }  // od tohto počtu začne okno kódu aj „🔑 Nové kódy všetkým“
+  function codeLenReady() {                     // pri otvorení okien a pri „Uložiť“: kým počet nepríde, nič
+    if (codeLenSt !== 'wait') return true;
+    showToast(liveWaitMsg(), 3000); return false;
+  }
+  // picked = V v tomto okne ťukol na počet; setLen = nový spoločný počet (alebo null), okLen = počet po uložení,
+  // ask = jednorazová otázka na dĺžku (nový počet je pod 6 a menší ako doterajší)
+  function codeLenPlan(stored, picked, len) {
+    stored = normCodeLen(stored);
+    const setLen = picked === true && normCodeLen(len) === len && len !== stored ? len : null;
+    return { setLen, okLen: setLen || stored, ask: setLen !== null && setLen < CODE_LEN_DEFAULT && setLen < stored };
+  }
+  async function setCodeLen(n) {                // až PO potvrdenom zápise kódu; chyba kód nepokazí
+    if (notLive() || !manager || !dbAvailable) return false;
+    if (normCodeLen(n) !== n) return false;
+    try { await rtdb.ref('settings/codeLen').set(n); }
+    catch (e) { showToast('Počet číslic sa nepodarilo zapamätať – nabudúce ho zvoľ znova.', 4000); return false; }
+    logEvent('', `Vedúci nastavil/a počet číslic nových kódov na ${n}`);   // 📜 História zmien (vidí len V); len číslo, nikdy kód
+    return true;
+  }
+  const digitsWord = n => (n >= 2 && n <= 4 ? 'číslice' : 'číslic');
+  // ⚠ „Kratší kód…“ v okne kódu; n = dĺžka kódu v políčku (bez platného kódu zvolený počet)
+  const cmWarnOn = (n, plan) => plan.ask || (n < CODE_LEN_DEFAULT && n < plan.okLen);
+  // stála sivá poznámka v okne kódu aj v hromadnom okne pri uloženom 4 alebo 5
+  const codeLenNote = stored => stored < CODE_LEN_DEFAULT ?
+    `Počet číslic nových kódov je ${stored} (platí na všetkých zariadeniach) – kratší kód sa dá ľahšie uhádnuť. Odporúčame 6 číslic.` : '';
+
+  function rand32() {                           // null = prehliadač nevie bezpečnú náhodu → kód nevymyslí (nikdy Math.random)
+    const g = typeof crypto !== 'undefined' ? crypto : null;
+    if (!g || typeof g.getRandomValues !== 'function') return null;
+    const a = new Uint32Array(1); g.getRandomValues(a); return a[0];
+  }
+
+  const KEYPAD = ['2580', '0852', '147258', '258369', '159753', '357951', '789456', '456123', '147852', '963852',
+    '123654', '147369', '159357', '7412', '1236', '3214', '9632'];
+  function weakCode(c) {                       // [] = v poriadku, inak zoznam dôvodov (texty pre V)
+    c = String(c);
+    const L = c.length, d = Array.from(c, Number), r = [];
+    if (/^(\d)\1*$/.test(c)) return ['všetky číslice sú rovnaké'];
+    for (let p = 2; p <= L / 2; p++) {
+      let rep = true;
+      for (let i = p; i < L && rep; i++) rep = c[i] === c[i - p];
+      if (rep) { r.push('opakuje sa tá istá skupina číslic'); break; }
+    }
+    if ([1, 2, 8, 9].some(k => d.every((x, i) => i === 0 || (x - d[i - 1] + 10) % 10 === k)))
+      r.push('číslice idú za sebou (napr. 1234, 2468, 4321)');
+    if (L % 2 === 0 && d.every((x, i) => i % 2 === 0 || x === d[i - 1])) r.push('dvojice rovnakých číslic (napr. 1122)');
+    if (c === Array.from(c).reverse().join('')) r.push('číta sa rovnako odpredu aj odzadu (napr. 1221)');
+    if (L >= 6 && new Set(c).size === 2) r.push('má len 2 rôzne číslice');
+    const v = (a, n) => Number(c.slice(a, a + n));
+    const day = a => v(a, 2) >= 1 && v(a, 2) <= 31;
+    const mon = a => v(a, 2) >= 1 && v(a, 2) <= 12;
+    const monRC = a => mon(a) || (v(a, 2) >= 51 && v(a, 2) <= 62);   // rodné číslo: ženy mesiac + 50
+    const year = a => v(a, 4) >= 1900 && v(a, 4) <= 2099;
+    if (L === 4 && year(0)) r.push('vyzerá ako rok (napr. 1987)');
+    else if (L === 4 && ((day(0) && mon(2)) || (mon(0) && day(2)))) r.push('vyzerá ako dátum (napr. 2512 alebo 1225 = 25. 12.)');
+    if (L === 6 && ((day(0) && mon(2)) || (monRC(2) && day(4)))) r.push('vyzerá ako dátum alebo začiatok rodného čísla (napr. 150387, 870315)');
+    if (L === 8 && ((day(0) && mon(2) && year(4)) || (year(0) && mon(4) && day(6)))) r.push('vyzerá ako dátum (napr. 15031987, 20261216)');
+    if (KEYPAD.includes(c)) r.push('tvar na klávesnici (napr. 2580)');
+    return r;
+  }
+
+  function randomCode(L, taken, rnd) {         // taken = Set kódov, ktoré už niekto má; null = nepodarilo sa
+    if (!(Number.isInteger(L) && L >= 4 && L <= 8)) L = CODE_LEN_DEFAULT;
+    rnd = rnd || rand32;
+    const lo = 10 ** (L - 1), m = 9 * lo;                   // presne L číslic, bez nuly na začiatku
+    const lim = Math.floor(4294967296 / m) * m;             // čísla ≥ lim by niektoré kódy zvýhodnili → zahodiť
+    for (let i = 0; i < 50; i++) {
+      const x = rnd();
+      if (!Number.isInteger(x)) return null;                // rand32() = null: bez bezpečnej náhody kód nevymyslí
+      if (x >= lim) continue;
+      const c = String(lo + x % m);
+      if ((taken && taken.has(c)) || weakCode(c).length) continue;
+      return c;
+    }
+    return null;                                            // volajúci pri null nič nezapíše a ukáže chybu (1.8)
+  }
+
+  // v appke: codeCheck(cmCode.value, e, employees.list, codeOfEmp, plan.okLen) – e = tá istá položka zoznamu pri 🔑, null pri ➕;
+  // okLen = počet číslic, ktorý platí po uložení (codeLenPlan); bez neho 6
+  function codeCheck(raw, self, list, codeOf, okLen) {
+    const c = String(raw == null ? '' : raw).replace(/\s+/g, '');
+    if (!c) return { err: 'Zadaj kód (4 až 8 číslic).' };
+    if (!/^[0-9]+$/.test(c)) return { err: 'Kód môže mať len číslice 0–9.' };
+    if (c.length < 4 || c.length > 8) return { err: 'Kód musí mať 4 až 8 číslic.' };
+    let same = false;
+    for (const e of list) {
+      const k = codeOf(e);
+      if (k === null) return { err: '⏳ Kódy a sadzby sa ešte načítavajú – skús o chvíľu.' };   // = vaultWriteBlock() pri 'wait'
+      if (k !== c) continue;
+      if (self && e === self) same = true;                  // len tá istá položka – nie iný človek s rovnakým menom
+      else return { err: 'Tento kód sa nedá použiť – zvoľ iný.', dup: e.name };   // meno ukáže až „Kto ho má?“
+    }
+    if (same) return { code: c, same: true, warn: [] };
+    const warn = weakCode(c);
+    if (c.length < CODE_LEN_DEFAULT && c.length < normCodeLen(okLen)) warn.unshift(`má len ${c.length} ${c.length === 4 ? 'číslice' : 'číslic'} (odporúčame 6)`);
+    return { code: c, same: false, warn };
+  }
+  const weakConfirmText = r => `⚠ Kód ${r.code} sa dá ľahšie uhádnuť:\n` + r.warn.map(w => '– ' + w).join('\n') + '\n\nUložiť aj tak?';
+  // jednorazová otázka pri znížení spoločného počtu na 4 alebo 5 (plan.ask) – spolu s dôvodmi weakCode, aby sa appka V nepýtala dvakrát
+  const codeConfirmText = (r, plan) => `⚠ Nové kódy budú mať ${plan.setLen} ${digitsWord(plan.setLen)} na všetkých zariadeniach, kým počet nezmeníš. ` +
+    'Kratší kód sa dá ľahšie uhádnuť (odporúčame 6 číslic).' +
+    (r.warn.length ? `\n\nKód ${r.code} sa navyše dá ľahšie uhádnuť:\n` + r.warn.map(w => '– ' + w).join('\n') : '') +
+    `\n\nUložiť kód a nastaviť ${plan.setLen} ${digitsWord(plan.setLen)}?`;
+
+  // „🔑 Nové kódy všetkým“ (3.6): koľko kódov môže dať generátor – presne pre 4–6, odhad pre 7–8 (výstup 3.10, časť 7)
+  const CODE_SPACE = { 4: 8226, 5: 89064, 6: 810674, 7: 8986000, 8: 89837000 };
+  function bulkRisk(n, L, days) {               // kto skúša 10× denne na každé meno: šanca, že za `days` dní uhádne aspoň 1 z n kódov
+    const p = Math.min(1, 10 * days / CODE_SPACE[L]);
+    return 1 - (1 - p) ** n;
+  }
+  function riskPct(p) {                         // text pre V: „asi 43 %“, „viac ako 99 %“
+    if (p >= 0.995) return 'viac ako 99 %';
+    if (p < 0.0001) return 'menej ako 0,01 %';
+    return 'asi ' + (100 * p).toFixed(p >= 0.1 ? 0 : p >= 0.01 ? 1 : 2).replace('.', ',') + ' %';
+  }
+  const bulkRiskText = (n, L) => `⚠ Pri ${n} ${n === 1 ? 'zamestnancovi' : 'zamestnancoch'} a ${L} čísliciach: kto skúša 10× denne ` +
+    `na každé meno, uhádne aspoň jeden kód do mesiaca s pravdepodobnosťou ${riskPct(bulkRisk(n, L, 30))} a do roka ` +
+    `${riskPct(bulkRisk(n, L, 365))}. Odporúčame 6 číslic.`;
+  // „🔑 Nové kódy všetkým“ pri 4 a 5 čísliciach; setLen = počet sa zároveň zmení na všetkých zariadeniach (jedna spoločná otázka)
+  const bulkConfirmText = (n, L, setLen) => bulkRiskText(n, L) +
+    (setLen ? `\n\nAj ďalšie nové kódy budú mať ${L} ${digitsWord(L)} na všetkých zariadeniach, kým počet nezmeníš.` : '') +
+    '\n\nVytvoriť aj tak?';
+  // ----- 🔒 V1 mzdy (C3b): okno kódu ➕/🔑, „🔑 Nové kódy všetkým“, ⚙ 🔒 Kódy a sadzby, maska kódov, zálohy v3 (SPEC-MZDY 1.8, 1.9) -----
+  // '' = bez kódu, null = trezor sa ešte načítava
+  const codeOfEmp = e => !isMarker(e.code) ? String(e.code == null ? '' : e.code).trim()
+    : mgrSec.st === 'ok' ? String((mgrSec.emp[e.id] || {}).code || '') : null;
+  const cryptoOk=()=>typeof crypto!=='undefined' && !!crypto && typeof crypto.getRandomValues==='function';
+  const sameName=(a,b)=>String(a==null?'':a).toLowerCase()===String(b==null?'':b).toLowerCase();
+  const notInVaultMsg=n=>`${n} ešte nie je v trezore – oprava ho presunie o chvíľu (ak nie, obnov stránku), potom daj 🔑 znova.`;
+  const manyNamesMsg=n=>`Meno ${n} má viac zamestnancov – najprv jedného premenuj, potom daj 🔑.`;
+  const goneMsg=n=>`${n} už nie je v zozname – skús znova.`;
+  const codeFailMsg=n=>`Kód sa nepodarilo uložiť – daj ${n} 🔑 Nový kód`;
+  const noCodeLeftMsg=names=>`Bez platného kódu: ${names.join(', ')} – daj 🔑 Nový kód`;
+  function codesTaken(){ const s=new Set(); employees.list.forEach(e=>{ const c=e ? codeOfEmp(e) : ''; if(c) s.add(c); }); return s; }   // kódy všetkých (aj doterajší kód toho istého)
+  function listOut(cur){           // zoznam z transakcie na zápis: pole bez dier ostane pole; pole s dierami → objekt s tými istými kľúčmi (undefined sa zapísať nedá)
+    if(!cur || typeof cur!=='object') return {};
+    if(!Array.isArray(cur)) return Object.assign({}, cur);
+    if(Object.keys(cur).length===cur.length && cur.every(x=>x!==undefined && x!==null)) return cur.slice();
+    const o={}; cur.forEach((x,i)=>{ if(x!==undefined && x!==null) o[i]=x; }); return o;
+  }
+  function listAdd(cur, item){     // na koniec zoznamu: pole → push, objekt → najväčší číselný kľúč + 1 (K4)
+    if(cur==null) return [item];
+    const out=listOut(cur);
+    if(Array.isArray(out)){ out.push(item); return out; }
+    const n=Object.keys(out).reduce((m,k)=>/^\d+$/.test(k) ? Math.max(m, Number(k)) : m, -1);
+    out[n+1]=item; return out;
+  }
+  function codeWritable(){         // K5: pri otvorení okien aj pri „Uložiť“
+    if(!manager){ closeCodeWindows(); return false; }
+    if(notLive()) return false;
+    if(!dbAvailable){ showToast(liveWaitMsg(), 3000); return false; }
+    return true;
+  }
+  const codeBtnBlock=()=>listVault() && mgrSec.st!=='ok' ? vaultWriteBlock() : '';
+  function paintCodeBtns(){        // ➕ a 🔑 sú disabled, kým sa trezor načítava alebo ho pravidlá nepustia (1.8)
+    const b=codeBtnBlock(), add=document.getElementById('addEmpBtn');
+    if(add){ add.disabled=!!b; if(b) add.title=b; else add.removeAttribute('title'); }
+    document.querySelectorAll('[data-regen]').forEach(x=>{ x.disabled=!!b; x.title=b || 'Nový kód'; });
+  }
+
+  // okno kódu (➕ „Pridať“ a 🔑 v zozname zamestnancov) – kód sa nikde neukladá, po zatvorení sa okno vyčistí
+  let cm=null;                     // { mode: 'add' | 'regen', name, len, picked, dup }
+  const cmFind=n=>employees.list.filter(e=>e && e.name===n);   // 🔑 = presné meno z tlačidla
+  function cmErrSet(msg){ const el=$('cmErr'); el.textContent=msg||''; el.hidden=!msg; }
+  function cmWhoHide(){ if(cm) cm.dup=null; $('cmWho').hidden=true; const t=$('cmWhoText'); t.textContent=''; t.hidden=true; }
+  function cmPaint(){
+    if(!cm) return;
+    document.querySelectorAll('[data-cmlen]').forEach(x=>x.classList.toggle('on', Number(x.dataset.cmlen)===cm.len));
+    const plan=codeLenPlan(codeLenPref(), cm.picked, cm.len);
+    const v=String($('cmCode').value||'').replace(/\s+/g,'');
+    $('cmWarn').hidden=!cmWarnOn(/^[0-9]{4,8}$/.test(v) ? v.length : cm.len, plan);   // bez platného kódu zvolený počet
+    const one=cm.mode==='regen' ? cmFind(cm.name) : [];
+    $('cmOld').hidden=vaultWanted(one.length===1 ? one[0] : null);
+    const note=codeLenNote(codeLenPref()), ln=$('cmLenNote'); ln.textContent=note; ln.hidden=!note;
+  }
+  function cmPropose(){            // navrhne náhodný kód zvolenej dĺžky (nikdy Math.random)
+    if(!cm) return;
+    const c=randomCode(cm.len, codesTaken());
+    $('cmCode').value=c||'';
+    cmErrSet(c ? '' : !cryptoOk() ? 'Tento prehliadač nevie bezpečne vymyslieť kód – napíš vlastný alebo použi iný prehliadač.' : 'Nepodarilo sa vygenerovať kód – skús znova.');
+    cmWhoHide(); cmPaint();
+  }
+  function codeModalClear(){       // pri zatvorení: kód, chyba, upozornenie, „Kto ho má?“ aj stav okna preč
+    cm=null;
+    const f=document.getElementById('cmCode'); if(!f) return;
+    f.value=''; cmErrSet(''); cmWhoHide();
+    $('cmWarn').hidden=true; $('cmOld').hidden=true;
+    const ln=$('cmLenNote'); ln.textContent=''; ln.hidden=true;
+  }
+  const cmClose=()=>$('codeModal').classList.remove('open');
+  function openCodeModal(mode, raw){
+    if(!codeWritable()) return;
+    const name=mode==='add' ? String(raw==null?'':raw).trim() : String(raw==null?'':raw);
+    if(!name.trim()) return;
+    if(mode==='add'){
+      if(employees.list.some(x=>x && sameName(x.name, name))){ showToast('Toto meno už existuje'); return; }
+      if(listVault()){ const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return; } }
+    } else {
+      const f=cmFind(name);
+      if(!f.length){ showToast(goneMsg(name)); return; }
+      if(f.length>1){ showToast(manyNamesMsg(name), 4500); return; }
+      const e=f[0];
+      if(vaultWanted(e)){
+        const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return; }
+        const c=e.code==null ? '' : String(e.code).trim();
+        if(!isPushId(e.id) || (!isMarker(e.code) && c)){ vaultSoon('kod'); showToast(notInVaultMsg(name), 5000); return; }
+      }
+    }
+    if(!codeLenReady()) return;
+    cm={ mode, name, len:codeLenPref(), picked:false, dup:null };
+    $('cmTitle').textContent=(mode==='add' ? '➕ Nový zamestnanec – ' : '🔑 Nový kód – ')+name;
+    cmPropose();
+    $('codeModal').classList.add('open');
+  }
+  async function cmSaveGo(){       // „Uložiť“ aj Enter v políčku
+    if(!cm) return;
+    if(!codeWritable() || !codeLenReady()) return;
+    const mode=cm.mode, name=cm.name;
+    let e=null;
+    if(mode==='regen'){
+      const f=cmFind(name);
+      if(!f.length){ cmClose(); showToast(goneMsg(name)); return; }
+      if(f.length>1){ cmClose(); showToast(manyNamesMsg(name), 4500); return; }
+      e=f[0];
+    } else if(employees.list.some(x=>x && sameName(x.name, name))){ cmClose(); showToast('Toto meno už existuje'); return; }
+    if(mode==='add' ? listVault() : vaultWanted(e)){ const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return; } }
+    const plan=codeLenPlan(codeLenPref(), cm.picked, cm.len);
+    const r=codeCheck($('cmCode').value, e, employees.list, codeOfEmp, plan.okLen);
+    if(r.err){
+      cmWhoHide(); cmErrSet(r.err);
+      if(r.dup){ cm.dup=r.dup; $('cmWho').hidden=false; }
+      return;
+    }
+    if(r.same){ cmClose(); showToast('Kód sa nezmenil.'); return; }
+    if(plan.ask){ if(!confirm(codeConfirmText(r, plan))) return; }
+    else if(r.warn.length && !confirm(weakConfirmText(r))) return;
+    const code=r.code;
+    cmClose();                     // ďalej sa z cm ani z okna nič nečíta
+    let ok=false;
+    if(mode==='add'){
+      ok=await addEmployee(name, code);
+      const inp=$('newEmpInput'); if(ok && inp && sameName(inp.value.trim(), name)) inp.value='';
+    } else ok=await regenCode(name, code);
+    if(ok && plan.setLen) await setCodeLen(plan.setLen);
+  }
+  function cmWhoShow(){            // meno ukáže až „Kto ho má?“ (inak by sa dalo prihlásiť za kolegu)
+    if(!cm || !cm.dup) return;
+    const t=$('cmWhoText');
+    t.textContent=`Tento kód má: ${cm.dup}. Ak ho navrhol zamestnanec, kód už nie je tajný – daj pri mene ${cm.dup} 🔑 Nový kód, keď to nikto nevidí.`;
+    t.hidden=false;
+  }
+
+  // „🔑 Nové kódy všetkým“ (len V, len v trezore) a zoznam nových kódov
+  let bc=null;                     // { len, picked }
+  const bulkCodeTargets=()=>employees.list.filter(e=>e && isPushId(e.id) && isMarker(e.code));
+  const noValidCode=()=>employees.list.filter(e=>e && isPushId(e.id) && (e.code==null || String(e.code).trim()==='')).map(e=>e.name);
+  function bulkClear(){ bc=null; const r=document.getElementById('bcRisk'); if(r){ r.textContent=''; r.hidden=true; } }
+  function bulkListClear(){ const l=document.getElementById('blList'); if(l) l.innerHTML=''; if(document.body) document.body.classList.remove('print-codes'); }
+  const bcClose=()=>$('bulkCodeModal').classList.remove('open');
+  function openBulkCodes(){
+    if(!codeWritable()) return;
+    if(!listVault() && !vaultOn()) return;
+    const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return; }
+    if(!codeLenReady()) return;
+    bc={ len:codeLenPref(), picked:false };
+    bcPaint();
+    $('bulkCodeModal').classList.add('open');
+  }
+  function bcPaint(){
+    if(!bc) return;
+    const n=bulkCodeTargets().length, L=bc.len;
+    $('bcText').textContent=`Každý z ${n} zamestnancov dostane nový náhodný kód. Staré kódy prestanú platiť hneď. Zoznam nových kódov sa ukáže len teraz – rozdaj ich (vytlač alebo odpíš) a okno zavri.`;
+    document.querySelectorAll('[data-bclen]').forEach(x=>x.classList.toggle('on', Number(x.dataset.bclen)===L));
+    $('bcGo').textContent=`🔑 Dať nové ${L}-miestne kódy`;
+    const risk=$('bcRisk'), show=L<CODE_LEN_DEFAULT && n>0;
+    risk.textContent=show ? bulkRiskText(n, L) : ''; risk.hidden=!show;
+    const note=codeLenNote(codeLenPref()), ln=$('bcLenNote'); ln.textContent=note; ln.hidden=!note;
+  }
+  async function bcRun(){          // „🔑 Dať nové {L}-miestne kódy“
+    if(!bc) return;
+    if(!codeLenReady()) return;    // kým počet nepríde, toast a okno ostane otvorené
+    const plan=codeLenPlan(codeLenPref(), bc.picked, bc.len), L=bc.len;
+    if(L<CODE_LEN_DEFAULT && !confirm(bulkConfirmText(bulkCodeTargets().length, L, plan.setLen))) return;
+    if(!listVault() && !vaultOn()){ bcClose(); return; }
+    if(!codeWritable()) return;
+    const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return; }
+    const taken=codesTaken(), seen=new Set(), rows=[], patch={}, TS=firebase.database.ServerValue.TIMESTAMP;
+    for(const e of bulkCodeTargets()){
+      if(seen.has(e.id)) continue; seen.add(e.id);
+      const c=randomCode(L, taken);
+      if(c===null){ showToast(cryptoOk() ? 'Nepodarilo sa vygenerovať kódy – skús znova alebo zvoľ viac číslic.' : 'Tento prehliadač nevie bezpečne vymyslieť kódy – použi iný prehliadač.', 4500); return; }
+      taken.add(c); rows.push({ name:e.name, code:c });
+      patch['mgr/emp/'+e.id+'/code']=c; patch['mgr/try/'+e.id]=null; patch['mgr/state/codeAt/'+e.id]=TS;
+    }
+    bcClose();
+    if(!rows.length){ const miss=noValidCode(); showToast(miss.length ? noCodeLeftMsg(miss) : 'Nikto nemá kód v trezore – nie je komu dať nové kódy.', 5000); return; }
+    try{ await rtdb.ref().update(patch); }
+    catch(x){ showToast('⚠ Nové kódy sa nepodarilo uložiť – staré kódy platia ďalej. Skús znova.', 5000); return; }
+    openBulkList(rows);
+    logEvent('', `Vedúci dal/a nové kódy všetkým (${rows.length})`);   // len počet, nikdy kód
+    if(plan.setLen) setCodeLen(plan.setLen);                          // bez await – zoznam na počet nečaká
+    const miss=noValidCode(); if(miss.length) showToast(noCodeLeftMsg(miss), 6000);
+  }
+  function openBulkList(rows){     // zoznam ostáva len v pamäti, kým sa okno nezavrie
+    rows=rows.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),'sk'));
+    $('blList').innerHTML=rows.map(r=>`<div class="bl-row"><span>${esc(r.name)}</span><b>${esc(r.code)}</b></div>`).join('');
+    $('bulkListModal').classList.add('open');
+  }
+
+  // ⚙ „🔒 Kódy a sadzby“ (len V)
+  const mzDate=t=>typeof t==='number' ? new Date(t).toLocaleDateString('sk-SK') : '?';
+  const mzHm=t=>typeof t==='number' ? srvClock(t, false).split(' ')[0] : '?';
+  function mzBoxHtml(){
+    const st=mgrSec.state || {}, lv=listVault(), vault=lv || vaultOn(), red='color:var(--red);font-weight:700';
+    const p=[], line=(t,css)=>p.push(`<p class="sub" style="margin:0 0 8px;${css||''}">${esc(t)}</p>`);
+    const btn=(at,t)=>p.push(`<button class="outline" ${at} style="margin:0 0 8px">${t}</button>`);   // (C4) 🔒 / ↩ podľa stavu (1.11.1)
+    let back=false;
+    if(st.off){
+      line(`Ochrana je vypnutá (vrátené ${mzDate(st.off)}).`);
+      if(lv) line('⚠ Vrátenie sa nedokončilo – kódy a sadzby ešte nie sú v zozname. Daj ↩ znova.', red);
+      btn('data-mzon2', '🔒 Zapnúť ochranu znova'); back=lv;
+    }
+    else if(vaultOn()){ line(`🔒 Ochrana je zapnutá od ${mzDate(st.migr)}. Kódy a sadzby vidí len vedúci; zariadenia overujú kód cez Firebase (treba internet).`); back=true; }
+    else if(lv && (rulesMzdy===false || mgrSec.st==='denied')){ line('⚠ Pravidlá Firebase nepodporujú prihlásenie kódom – zamestnanci sa neprihlásia. Zverejni znova pravidlá krok 1 podľa návodu – kódy a sadzby sa nestratili.', red); back=mgrSec.st==='ok'; }
+    else if(lv) line(mgrSec.st==='ok' ? '⏳ Ochrana kódov sa dokončuje – kódy a sadzby sú už v trezore.' : vaultWriteBlock());
+    else if(rulesMzdy!==true) line('⏳ Čaká na nové pravidlá Firebase – kódy a sadzby sú zatiaľ v zozname zamestnancov (zariadenie ich vidí).');
+    else { line('Pravidlá Firebase sú pripravené. Po zapnutí uvidí kódy a sadzby len vedúci.'); btn('data-mzon', '🔒 Zapnúť ochranu kódov a sadzieb'); }
+    if(vault && mgrSec.st==='ok'){
+      const list=employees.list, rows=[];
+      Object.keys(mgrSec.try || {}).forEach(id=>{
+        if(!isPushId(id)) return;
+        const t=tryInfo(id), e=list.find(x=>x && x.id===id);
+        if(!t || t.fails<1 || !e) return;
+        rows.push({ n:String(e.name), h:`<div class="mz-row"><span>${esc(e.name)}: ${t.fails} ${plural(t.fails,'zlý pokus','zlé pokusy','zlých pokusov')} za 24 h, posledný o ${mzHm(t.last)}`+
+          (t.blocked ? `<span style="${red}"> – zablokované do ${esc(srvClock(t.until, false))}</span>` : '')+
+          `</span><button class="outline" data-mzreset="${esc(id)}">Vynulovať pokusy</button></div>` });
+      });
+      if(rows.length) p.push('<button class="outline" data-mzresetall style="margin:0 0 8px">Vynulovať všetky</button>'+rows.sort((a,b)=>a.n.localeCompare(b.n,'sk')).map(r=>r.h).join(''));
+      p.push('<p class="cm-note">Zlé pokusy vidíš od prvého. Veľa zlých pokusov u viacerých ľudí naraz = niekto skúša kódy – zváž 🔑 Nové kódy všetkým.</p>');
+      const ca=(mgrSec.state && mgrSec.state.codeAt) || {};
+      const old=list.filter(e=>e && isPushId(e.id) && isMarker(e.code) && !ca[e.id]).length;
+      if(old) line(old===1 ? '1 kód je spred zapnutia ochrany – mohol ho vidieť ktokoľvek s heslom zariadenia.'
+        : `${old} ${plural(old,'kód je','kódy sú','kódov je')} spred zapnutia ochrany – mohol ich vidieť ktokoľvek s heslom zariadenia.`);
+      p.push('<button class="outline" data-mzbulk>🔑 Nové kódy všetkým</button>');
+    }
+    if(back) p.push('<button class="outline" data-mzback style="margin-top:8px">↩ Vrátiť kódy a sadzby do zoznamu</button>');
+    return p.join('');
+  }
+  // ↩ vrátiť kódy a sadzby do zoznamu zamestnancov (1.11.9, len Smeny); 🔒 znova = empVaultSync(true, true)
+  async function vaultRollback(){
+    if(!manager) return;
+    if(!netOnline()) return showToast('Bez internetu sa to nedá – skús, keď bude internet.', 4000);
+    if(mgrSec.st!=='ok') return showToast(mgrSec.st==='denied' ? 'Kódy a sadzby sa nedajú prečítať – najprv zverejni pravidlá krok 1 (návod).' : '⏳ Kódy a sadzby sa ešte načítavajú – skús o chvíľu.', 4000);
+    if(vaultBusy) return showToast('⏳ Presun práve prebieha…');
+    if(!confirm('↩ Vrátiť kódy a sadzby do zoznamu zamestnancov?\n\nTablety a mobily ich budú znova vidieť (aj z konzoly prehliadača). '+'Ochrana sa vypne, kým ju znova nezapneš. Potom obnov stránku na všetkých zariadeniach.')) return;
+    const D=mzDb(), TS=firebase.database.ServerValue.TIMESTAMP;
+    vaultBusy=true;                      // počas ↩ nebeží oprava ani zapnutie
+    try{
+      try{ await withTimeout(D.ref('mgr/state/off').set(TS), 15000); }
+      catch(e){ showToast(isPermErr(e) ? 'Najprv treba vo Firebase znova zverejniť pravidlá krok 1 (návod), potom daj ↩ znova.' : 'Vrátenie sa nepodarilo – skús znova.', 5000); return; }
+      try{
+        const V=(await withTimeout(D.ref('mgr/emp').once('value'), 15000)).val() || {};
+        const res=await D.ref('employees/list').transaction(cur=>{
+          if(cur==null) return cur;
+          const out=Array.isArray(cur) ? cur.slice() : Object.assign({}, cur);
+          for(const k of Object.keys(out)){
+            const e=out[k]; if(!e || typeof e!=='object') continue;
+            const n=Object.assign({}, e), s=(isPushId(n.id) && V[n.id]) || {};
+            if(isMarker(n.code)){ if(s.code) n.code=s.code; else delete n.code; }
+            if(n.wage===undefined && typeof s.wage==='number') n.wage=s.wage;
+            out[k]=n;
+          }
+          return out;
+        }, undefined, false);
+        if(!res.committed) throw new Error('aborted');
+        await D.ref('mgr/state').update({ codeAt:null, wageAt:null }).catch(()=>{});
+        showToast('↩ Kódy a sadzby sú späť v zozname. Obnov stránku na všetkých zariadeniach.', 6000);
+      }catch(e){
+        await D.ref('mgr/state/off').remove().catch(()=>{});
+        showToast(isPermErr(e) ? 'Najprv treba vo Firebase znova zverejniť pravidlá krok 1 (návod), potom daj ↩ znova.' : 'Vrátenie sa nepodarilo – skús znova.', 5000);
+      }
+    }finally{ vaultBusy=false; }
+  }
+  function paintMzBox(){           // volá ho mzPaint (zmena trezoru, pravidiel, pokusov) aj renderSettings
+    paintCodeBtns();
+    const box=document.getElementById('mzBox'), body=document.getElementById('mzBody');
+    if(!box || !body) return;
+    if(!manager){ box.style.display='none'; if(body.dataset.h){ body.dataset.h=''; body.innerHTML=''; } return; }
+    box.style.display='';
+    renderBackup();
+    const h=mzBoxHtml();
+    if(body.dataset.h===h) return;
+    body.dataset.h=h; body.innerHTML=h;
+  }
+
+  // maska kódov na zdieľanom zariadení (tablet s uloženým heslom zariadenia): „••••“, ťuknutím na 10 s
+  function devShared(){ try{ return !!localStorage.getItem('cp_devpw'); }catch(e){ return false; } }   // len čítanie
+  function rcodeHtml(e, i){
+    const c=codeOfEmp(e);
+    if(c===null) return '<span class="rcode" title="Kódy sa ešte načítavajú">⏳</span>';
+    if(!c) return '<span class="rcode">—</span>';
+    if(devShared()) return `<span class="rcode" data-rcode="${i}" data-rname="${esc(e.name)}" title="Ťukni – kód sa ukáže na 10 s">••••</span>`;
+    return `<span class="rcode">${esc(c)}</span>`;
+  }
+  function rcodeReveal(el){
+    if(!manager || !el || !el.isConnected) return;
+    const e=employees.list[Number(el.dataset.rcode)];
+    if(!e || e.name!==el.dataset.rname) return;
+    const c=codeOfEmp(e); if(!c) return;
+    el.textContent=c;
+    setTimeout(()=>{ if(el.isConnected) el.textContent='••••'; }, 10000);
+  }
+
+  // zálohy v3 (1.9): presun čitateľných kódov a sadzieb do trezoru – vaultPlan a toWage sú v spoločnom bloku trezoru (C4)
+  const backupVault=()=>listVault() || vaultOn();
+  // ----- koniec C3b -----
   function uid(prefix){ return prefix+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
   // (bod 4 doplnky) len skutočný deň z rozvrhu – kľúč zo záznamu zariadenia ("__proto__", "constructor") nesmie vrátiť nič zdedené
   function dayObj(key){ return (hasOwn(schedule.days, key) && schedule.days[key]) || {reservations:[]}; }
@@ -1652,6 +2489,7 @@
           if(isOldAccount(u)){
             stopData();
             manager=false; viewAsActive=false;   // (2026-11-29) rola mohla prísť z kópie (earlyBoot) – starý účet nie je vedúci ani pri zlyhanom signOut
+            mgrAuthNow=false; detachMgr(); closeCodeWindows();   // 🔒 V1 mzdy (C1, SPEC-MZDY 1.10)
             if(viewAsName){ viewAsName=''; myName=''; try{ localStorage.removeItem('cp_viewAs'); localStorage.removeItem('cp_myname'); localStorage.removeItem('waiter'); }catch(e){} }   // režim 👁 bez vedúceho nesmie nechať cudzie meno (ani po ďalšom prihlásení bez obnovenia stránky)
             auth.signOut().catch(()=>{ devNeed=true; renderAll(); });
             return;
@@ -1673,6 +2511,7 @@
           earlyAcct='';
           viewAsActive = isMgrAuth && !!viewAsName;
           manager = isMgrAuth && !viewAsActive;
+          mgrAuthNow = isMgrAuth; if(isMgrAuth) reloadOnNet=false; if(!manager) closeCodeWindows(); attachMgr(); if(u) probeMzdy();   // 🔒 V1 mzdy (C1, SPEC-MZDY 1.2, 1.10)
           if(viewAsActive) myName = viewAsName;
           else if(viewAsName){ viewAsName=''; myName=''; try{ ['cp_viewAs','cp_myname','waiter'].forEach(k=>localStorage.removeItem(k)); }catch(e){} }   // režim 👁 bez vedúceho nesmie nechať cudzie meno
           // z úvodnej stránky "smeny.html#nastavenia" -> rovno okno ⚙ Nastavenia (len vedúci) – 2026-10-19
@@ -1692,7 +2531,7 @@
   // odhlásení ich Firebase zruší, preto si ich pamätáme, zrušíme a po ďalšom prihlásení pripojíme znova.
   let dataSubs=[], todoHashDone=false;   // todoHashDone: úvodná stránka "smeny.html#ulohy" -> rovno okno Úlohy a navyše
   const sub=(ref,ok,bad)=>{ const cb=ref.on('value',ok,bad); dataSubs.push(()=>ref.off('value',cb)); };
-  function stopData(){ dataSubs.forEach(f=>f()); dataSubs=[]; }
+  function stopData(){ dataSubs.forEach(f=>f()); dataSubs=[]; codeLenStop(); }   // 🔒 V1 mzdy (C3b): počet číslic znova čaká na odber
   // ⚡ (2026-11-26) dáta prichádzajú po jednom uzle (pri otvorení ~20 za sebou) a každý predtým spustil celé renderAll() → teraz
   // len raz za snímok. Len v dátových odberoch – ťuknutia a akcie prekresľujú hneď ako doteraz. Skrytá stránka nekreslí snímky,
   // preto tam poistka časovačom (renderAll robí u vedúceho aj upratovanie).
@@ -1744,7 +2583,7 @@
       if(Array.isArray(val)) employees = { list: val.filter(Boolean) };
       else if(val && typeof val==='object') employees = { list: Object.values(val).filter(Boolean) };
       else { employees = { list: [] }; seedEmployees(); }
-      employeesLoaded=true; liveEmp=true; liveGot('employees'); renderSoon(); saveCacheSoon();
+      employeesLoaded=true; liveEmp=true; liveGot('employees'); renderSoon(); saveCacheSoon(); vaultSoon('emp');   // (C4) oprava po zápise starej appky
     }, err=>{ if(cachePend.has('employees')) employees={ list:[] }; dbAvailable=false; liveErr=true; employeesLoaded=true; liveEmp=true; liveGot('employees'); renderSoon(); });
     // (2026-11-28b) cfgGot(uzol, 1|chyba): uzol, ktorý je aj v uloženej kópii (cfg) – živé dáta ju nahradia, uložia sa do kópie (saveCacheSoon)
     // Limity: predvolene vypnuté, kým ich vedúci nezapne
@@ -1779,6 +2618,7 @@
       if(myName && !manager && !hubAllowed(myName,'smeny')){ myName=''; localStorage.removeItem('cp_myname'); showToast('Nemáš prístup do Smien. Ozvi sa vedúcemu.', 4000); }
       renderSoon();
     }, err=>{});
+    codeLenSub();   // 🔒 V1 mzdy (C3b): spoločný počet číslic nových kódov (settings/codeLen) – len pre okná kódov, mimo cfgGot a kópie
     sub(weekWantRef, snap=>{ weekWant=snap.val()||{}; cfgGot('weekwant',1); renderSoon(); }, err=>{ weekWant={}; cfgGot('weekwant'); });
     // Vypínanie funkcií
     // featLoaded: kým sa nenačítajú nastavenia funkcií, feat() vracia "zapnuté" → pripomienka potvrdenia účasti
@@ -1819,10 +2659,21 @@
     }catch(e){}
     migrating=false;
   }
-  let seeded=false;
+  let seeded=false, seedTimer=null;
   async function seedEmployees(){
-    if(seeded || !dbAvailable) return; seeded=true;
-    const defaults=['Alex Kováč','Ema Horváthová','Jakub Tóth','Nina Vargová','Samuel Baláž'].map(n=>({name:n,code:randomCode()}));
+    // 🔒 V1 mzdy (C3b, 1.8): len V v starom režime, s id a 6-miestnymi kódmi (každý iný); v trezore nikdy – ani pri mgr/state v=1 a prázdnom zozname
+    if(seeded || offlineFromCache || !manager || !dbAvailable) return;
+    if(mgrSec.st==='none' || mgrSec.st==='wait'){   // stav trezoru ešte nevieme → o chvíľu znova (render ho volá aj sám)
+      if(!seedTimer) seedTimer=setTimeout(()=>{ seedTimer=null; seedEmployees(); }, 2000);
+      return;
+    }
+    if(employees.list.length || listVault() || vaultOn() || (mgrSec.state && mgrSec.state.v===1 && !mgrSec.state.off)) return;
+    const taken=new Set(), defaults=[];
+    for(const n of ['Alex Kováč','Ema Horváthová','Jakub Tóth','Nina Vargová','Samuel Baláž']){
+      const code=randomCode(CODE_LEN_DEFAULT, taken); if(code===null) return;   // bez bezpečnej náhody nezapíše nič
+      taken.add(code); defaults.push({ id:employeesRef.push().key, name:n, code });
+    }
+    seeded=true;
     try{ const s=await employeesRef.once('value'); if(!s.exists()) await employeesRef.set(defaults); }catch(e){}
   }
   // (2026-11-28b) z uloženej kópie sa nezapisuje (notLive): minimum/limit dňa (dayMinSave/dayLimitSave) dbAvailable nekontrolujú;
@@ -2116,16 +2967,39 @@
   function resetIdle(){ clearTimeout(idleTimer); }
   ['click','keydown','touchstart'].forEach(ev=>document.addEventListener(ev,resetIdle,{passive:true}));
   function doManagerLogout(){
-    manager=false; clearTimeout(idleTimer);
-    try{ if(auth) auth.signOut(); }catch(e){}
+    closeCodeWindows(); manager=false; clearTimeout(idleTimer);   // 🔒 V1 mzdy (C1, SPEC-MZDY 1.10): po odhlásení preč trezor z pamäti, stránka sa načíta znova (bez internetu až po pripojení)
+    const done=()=>{ detachMgr(); renderAll(); if(!offlineMode && netConnected) location.reload(); else reloadOnNet=true; };
+    try{ if(auth) auth.signOut().catch(()=>{}).then(done); else done(); }catch(e){ done(); }
     renderAll();
   }
 
-  async function addEmployee(name){
-    name=(name||'').trim(); if(!name||!manager||!dbAvailable) return;
-    if(employees.list.some(e=>e.name.toLowerCase()===name.toLowerCase())){ showToast('Toto meno už existuje'); return; }
-    const code=randomCode(); const list=employees.list.concat([{name,code}]);
-    if(await writeEmployees(list)){ showToast(`Pridané. Kód pre ${name}: ${code}`); logEvent('', `Pridaný zamestnanec: ${name}`); }
+  // 🔒 V1 mzdy (C3b, 1.8): kód príde z okna kódu (cmSaveGo) – sama ho negeneruje; true až po potvrdenom zápise kódu
+  async function addEmployee(name, code){
+    if(notLive() || !manager || !dbAvailable) return false;   // K5
+    name=String(name==null?'':name).trim(); code=String(code==null?'':code);
+    if(!name || !/^[0-9]{4,8}$/.test(code)) return false;
+    if(employees.list.some(e=>e && sameName(e.name, name))){ showToast('Toto meno už existuje'); return false; }
+    const id=employeesRef.push().key;
+    if(!vaultWanted(null)){   // starý režim: { id, name, code } do zoznamu (id pribudne už teraz, neškodí)
+      if(!(await writeEmployees(employees.list.concat([{ id, name, code }])))) return false;
+      showToast(`Pridané. Kód pre ${name}: ${code}`, 5000); logEvent('', `Pridaný zamestnanec: ${name}`);
+      return true;
+    }
+    const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return false; }   // K3
+    // trezor: 1. transakcia pridá na koniec { id, name, značka } a nič iné nemení (K4); 2. až potom kód do mgr/emp
+    let dup=false, res;
+    try{
+      res=await employeesRef.transaction(cur=>{
+        dup=false;
+        if(cur!=null && Object.values(cur).some(x=>x && sameName(x.name, name))){ dup=true; return; }
+        return listAdd(cur, { id, name, code:newMarker() });
+      }, undefined, false);
+    }catch(e){ showToast('Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); return false; }
+    if(!res || !res.committed){ showToast(dup ? 'Toto meno už existuje' : 'Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); return false; }
+    try{ await rtdb.ref().update({ ['mgr/emp/'+id]:{ code }, ['mgr/state/codeAt/'+id]:serverTs() }); }
+    catch(e){ logEvent('', `Pridaný zamestnanec: ${name}`); showToast(codeFailMsg(name), 5000); return false; }
+    showToast(`Pridané. Kód pre ${name}: ${code}`, 5000); logEvent('', `Pridaný zamestnanec: ${name}`);
+    return true;
   }
   // ---------- hodnotenie zamestnancov (vidí iba vedúci) ----------
   // Uložené v samostatnej vetve „ratings“, ktorú podľa pravidiel vie čítať a písať iba vedúci.
@@ -2990,33 +3864,47 @@
   }
 
   // ---------- záloha a obnova ----------
-  function buildBackup(){
+  // 🔒 V1 mzdy (C3b, 1.9): v trezore záloha v3 – zoznam ako v DB (len značky, bez sadzieb); kódy a sadzby (data.secret) len so zaškrtnutím „aj kódy a sadzby“
+  function buildBackup(withSecret){
     const hist=dict(); (history||[]).forEach(h=>{ const {id, ...rest}=h; hist[id]=rest; });   // (bod 4 doplnky) kľúč "__proto__" sa nestratí
-    return {
-      app:'chillpoint-smeny', version:2, exportedAt:new Date().toISOString(),
-      data:{
-        schedule:{ days: schedule.days||{} },
-        employees:{ list: employees.list },
-        settings:{ limits:{enabled:limitCfg.enabled, defaultLimit:limitCfg.defaultLimit}, min:{enabled:minCfg.enabled, people:minCfg.people}, weekdays: weekCfg, periods: periods||[], features: featCfg, checklists: checkCfg, templates: tplCfg },
-        ratings: ratings||{}, swaps: swaps||{}, recurring: recurring||{}, targets: targets||{}, privateNotes: pnotes||{}, notices: notices||{}, noticeAcks: noticeAcks||{}, flex: flex||{}, weekwant: weekWant||{}, history: hist
-      }
+    const v3=backupVault();
+    const list=v3 ? employees.list.map(e=>{ const o=Object.assign({}, e); delete o.wage; if(!isMarker(o.code)) delete o.code; return o; }) : employees.list;
+    const data={
+      schedule:{ days: schedule.days||{} },
+      employees:{ list },
+      settings:{ limits:{enabled:limitCfg.enabled, defaultLimit:limitCfg.defaultLimit}, min:{enabled:minCfg.enabled, people:minCfg.people}, weekdays: weekCfg, periods: periods||[], features: featCfg, checklists: checkCfg, templates: tplCfg },
+      ratings: ratings||{}, swaps: swaps||{}, recurring: recurring||{}, targets: targets||{}, privateNotes: pnotes||{}, notices: notices||{}, noticeAcks: noticeAcks||{}, flex: flex||{}, weekwant: weekWant||{}, history: hist
     };
+    if(v3 && withSecret && mgrSec.st==='ok') data.secret={ emp: JSON.parse(JSON.stringify(mgrSec.emp||{})) };
+    return { app:'chillpoint-smeny', version:v3?3:2, exportedAt:new Date().toISOString(), data };
   }
-  function downloadBackup(label){
-    const blob=new Blob([JSON.stringify(buildBackup())],{type:'application/json'});
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement('a'); a.href=url; a.download=`smeny-zaloha-${todayKey()}${label?'-'+label:''}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  async function downloadBackup(label, withSecret){   // true = stiahnutá
+    if(withSecret && backupVault() && mgrSec.st!=='ok'){ showToast(vaultWriteBlock(), 4000); return false; }   // kódy a sadzby sa ešte načítavajú
+    try{
+      const blob=new Blob([JSON.stringify(buildBackup(withSecret))],{type:'application/json'});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a'); a.href=url; a.download=`smeny-zaloha-${todayKey()}${label?'-'+label:''}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),2000);
+    }catch(e){ showToast('Zálohu sa nepodarilo pripraviť – skús znova.', 4000); return false; }
     if(!label){ try{ localStorage.setItem('cp_lastBackup', new Date().toISOString()); }catch(e){} renderBackup(); }
+    return true;
   }
   function validateBackup(obj){
     if(!obj || obj.app!=='chillpoint-smeny' || !obj.data) return 'Toto nie je záloha z tejto aplikácie.';
     const dd=obj.data; const days=(dd.schedule && dd.schedule.days) || {};
     if(typeof days!=='object' || Array.isArray(days)) return 'Záloha obsahuje neplatné dni.';
     if(!Object.keys(days).every(k=>/^\d{4}-\d{2}-\d{2}$/.test(k))) return 'Záloha obsahuje neplatné dátumy.';
-    const list=dd.employees && dd.employees.list;
-    if(!Array.isArray(list) || !list.every(e=>e && typeof e.name==='string' && e.name && e.code!==undefined)) return 'Záloha obsahuje neplatný zoznam zamestnancov.';
+    const list=dd.employees && dd.employees.list, v3=obj.version===3;
+    // 🔒 V1 mzdy (1.9): v2 ako doteraz; v3 = kód je značka, 4–8 číslic alebo chýba; secret (voliteľný, len v3) = { emp: { id: { code?, wage? } } }
+    const okCode=c=>c==null || isMarker(c) || /^[0-9]{4,8}$/.test(String(c));
+    if(!Array.isArray(list) || !list.every(e=>e && typeof e.name==='string' && e.name && (v3 ? okCode(e.code) : e.code!==undefined))) return 'Záloha obsahuje neplatný zoznam zamestnancov.';
+    if(dd.secret!==undefined){
+      const isObj=x=>!!x && typeof x==='object' && !Array.isArray(x), s=dd.secret;
+      const okSec=v=>isObj(v) && Object.keys(v).every(k=>k==='code' || k==='wage') &&
+        (v.code===undefined || /^[0-9]{4,8}$/.test(String(v.code))) && (v.wage===undefined || (typeof v.wage==='number' && isFinite(v.wage) && v.wage>=0 && v.wage<=1000));
+      if(!v3 || !isObj(s) || !Object.keys(s).every(k=>k==='emp') || !isObj(s.emp) || !Object.keys(s.emp).every(id=>isPushId(id) && okSec(s.emp[id]))) return 'Záloha obsahuje neplatné kódy alebo sadzby.';
+    }
     return '';
   }
   async function restoreBackup(obj){
@@ -3026,13 +3914,46 @@
     if(err){ showToast(err, 4000); return; }
     const dd=obj.data; const nDays=Object.keys((dd.schedule&&dd.schedule.days)||{}).length; const nEmp=dd.employees.list.length;
     const when=obj.exportedAt ? new Date(obj.exportedAt).toLocaleString('sk-SK') : 'neznámy čas';
-    if(!confirm(`Záloha z ${when}: dní ${nDays}, zamestnancov ${nEmp}.\n\nObnovením sa PREPÍŠU aktuálne dáta (smeny, zamestnanci, nastavenia, hodnotenia, výmeny aj história). Pred obnovením sa automaticky stiahne záloha súčasného stavu.\n\nPokračovať?`)) return;
-    downloadBackup('pred-obnovou');
+    // 🔒 V1 mzdy (C3b, 1.9): v trezore ide zoznam vždy cez vaultPlan (čitateľný kód ani sadzba sa do zoznamu nezapíšu nikdy, prednosť má secret);
+    // mgr/state, settings/gdpr ani settings/codeLen sa nemenia, siroty v trezore odstráni oprava (1.11.8)
+    const v3=obj.version===3, sec=v3 && dd.secret ? dd.secret.emp : null, vault=backupVault();
+    if(!vault && v3 && !sec){ showToast('Táto záloha je bez kódov – obnoviť sa dá, až keď je zapnutá ochrana kódov (pravidlá Firebase).', 5000); return; }
+    let list=dd.employees.list; const mgrPatch={}, noCode=[];
+    if(vault){
+      const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return; }
+      const V0=mgrSec.emp||{}, idByName=dict();
+      employees.list.forEach(e=>{ if(e && isPushId(e.id) && !(e.name in idByName)) idByName[e.name]=e.id; });   // stabilné id z aktuálneho zoznamu
+      const plan=vaultPlan(list, V0, idByName, {}), orph=new Set(plan.orphans);
+      Object.keys(plan.mgr).forEach(k=>{ if(k.startsWith('mgr/state/') || orph.has(k.split('/')[2])) return; mgrPatch[k]=plan.mgr[k]; });
+      const fin=list.map((e,k)=>({ e, id:(plan.ids[k] && plan.ids[k].id) || e.id }));
+      if(sec) fin.forEach(x=>{
+        const S=x.id===x.e.id && isPushId(x.id) ? sec[x.id] : undefined; if(!S) return;
+        Object.keys(mgrPatch).forEach(k=>{ if(k==='mgr/emp/'+x.id || k.startsWith('mgr/emp/'+x.id+'/') || k==='mgr/try/'+x.id) delete mgrPatch[k]; });
+        const o={}; if(S.code!==undefined) o.code=String(S.code); if(typeof S.wage==='number') o.wage=S.wage;
+        mgrPatch['mgr/emp/'+x.id]=Object.keys(o).length ? o : null; mgrPatch['mgr/try/'+x.id]=null;
+      });
+      const has=id=>{ const p=mgrPatch['mgr/emp/'+id]; if(p!==undefined) return !!(p && p.code);   // bude mať po obnove kód v trezore?
+        const c=mgrPatch['mgr/emp/'+id+'/code']; if(c!==undefined) return !!c; return !!(V0[id] && V0[id].code); };
+      list=fin.map(({e,id})=>{ const o=Object.assign({}, e); if(id) o.id=id; delete o.wage;
+        if(!isMarker(o.code)){ if(has(o.id)) o.code=newMarker(); else delete o.code; }
+        if(!has(o.id)) noCode.push(o.name);
+        return o; });
+    } else if(v3){   // starý režim, v3 so secret: prevod do starého tvaru – kód a sadzba zo secret, id ostáva
+      list=list.map(e=>{ const o=Object.assign({}, e), S=(isPushId(e.id) && sec[e.id]) || {}; delete o.code; delete o.wage;
+        if(S.code!==undefined) o.code=String(S.code); else noCode.push(o.name);
+        if(typeof S.wage==='number') o.wage=S.wage;
+        return o; });
+    }
+    const writesMgr=Object.keys(mgrPatch).length>0;
+    if(!confirm(`Záloha z ${when}: dní ${nDays}, zamestnancov ${nEmp}.\n\nObnovením sa PREPÍŠU aktuálne dáta (smeny, zamestnanci${writesMgr?', kódy a sadzby':''}, nastavenia, hodnotenia, výmeny aj história). Pred obnovením sa automaticky stiahne záloha súčasného stavu.\n\nPokračovať?`)) return;
+    if(!(await downloadBackup('pred-obnovou', writesMgr))) return;   // keď obnova prepíše kódy a sadzby, záloha ich obsahuje
+    if(!manager || !dbAvailable) return;
+    if(vault){ const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return; } }
     const st=dd.settings||{};
     const nz=v=> (v===undefined || v===null || (typeof v==='object' && Object.keys(v).length===0)) ? null : v;   // prázdne časti sa v databáze zmažú
     const patch={
       'schedule/days': nz(dd.schedule&&dd.schedule.days),
-      'employees/list': nz(dd.employees.list),
+      'employees/list': nz(list),
       'settings/limits': nz(st.limits),
       'settings/min': nz(st.min),
       'settings/weekdays': nz(st.weekdays),
@@ -3049,11 +3970,13 @@
       'noticeAcks': nz(dd.noticeAcks),
       'flex': nz(dd.flex),
       'weekwant': nz(dd.weekwant),
-      'history': nz(dd.history)
+      'history': nz(dd.history),
+      ...mgrPatch   // 🔒 V1 mzdy (C3b): kódy a sadzby do trezoru v tom istom zápise
     };
     try{
       await rtdb.ref().update(patch);
-      showToast('Obnovené zo zálohy ✓ Pôvodné dáta sa stiahli ako záloha „pred-obnovou“.', 5000);
+      const n=noCode.length, nc=n ? ' '+(n===1 ? '1 zamestnanec nemá kód – daj mu 🔑 Nový kód' : n<5 ? `${n} zamestnanci nemajú kód – daj im 🔑 Nový kód` : `${n} zamestnancov nemá kód – daj im 🔑 Nový kód`) : '';
+      showToast('Obnovené zo zálohy ✓ Pôvodné dáta sa stiahli ako záloha „pred-obnovou“.'+nc, n ? 7000 : 5000);
       logEvent('', 'Vedúci obnovil/a dáta zo zálohy');
     }catch(e){ showToast('Obnova zlyhala (chýba oprávnenie alebo si offline).', 4500); }
   }
@@ -3065,6 +3988,9 @@
       ? `Posledná záloha z tohto zariadenia: ${new Date(last).toLocaleDateString('sk-SK')} (pred ${days} ${plural(days,'dňom','dňami','dňami')}).`
       : 'Z tohto zariadenia si zálohu ešte nestiahol.';
     $('backupSummary').textContent = '💾 Záloha a obnova dát' + ((days===null || days>14) ? ' ⚠ dlho bez zálohy' : '');
+    const v=backupVault();   // 🔒 V1 mzdy (C3b, 1.9): v trezore text o kódoch + zaškrtnutie „aj kódy a sadzby“ (predvolene vypnuté)
+    $('backupTextOld').hidden=v; $('backupTextVault').hidden=!v; $('backupSecretRow').hidden=!v;
+    if(!v) $('backupSecret').checked=false;
   }
 
   // ---------- výzva na doplnenie ľudí (správa na WhatsApp) ----------
@@ -4970,7 +5896,7 @@
   // (nie offline a nie po chybe odberu rozvrhu/zamestnancov, ako doteraz) a dobehne odložené (migrácia, prvé zamestnanci, nástenka, kópia)
   function liveGot(k){
     if(!cachePend.delete(k) || cachePend.size || !offlineFromCache) return;
-    offlineFromCache=false; clearTimeout(cacheSlowT); cacheSlow=false;
+    offlineFromCache=false; clearTimeout(cacheSlowT); cacheSlow=false; vaultSoon('live');   // (C4) zoznam už nie je z kópie
     if(!offlineMode && !liveErr) dbAvailable=dbReady;
     // (2026-11-28b, G4) prihlásenie kódom počas kópie (hláška LOGIN_WAIT): ak meno a kód vo formulári stále sedia, pokus sa raz zopakuje
     // bežnou cestou (úspech, alebo chyba s počítaním pokusov ako doteraz) – nižšie, keď je všetko živé; inak sa kód z políčka vymaže
@@ -4989,7 +5915,7 @@
     if(latestRaw) migrateWrite(latestRaw);
     if(employeesLoaded && !employees.list.length) seedEmployees();
     if(Object.keys(board||{}).length) pruneBoard();
-    if(relogin){ try{ doEmployeeLogin(pl.name, pl.code); }catch(e){} }   // chyba prihlásenia nesmie zastaviť koniec stavu z kópie
+    if(relogin){ doEmployeeLogin(pl.name, pl.code).catch(()=>{}); }   // chyba prihlásenia nesmie zastaviť koniec stavu z kópie
     saveCacheSoon(); renderSoon();
   }
   // uzol nastavení z odberu (ok = živé dáta; pri chybe hodnota z kópie neostane – platí predvolená ako bez kópie)
@@ -5022,7 +5948,7 @@
   }
   // krátke výpadky (pri štarte alebo v tuneli) sa ignorujú, offline sa vyhlási až po 4 sekundách
   function onConnectionChange(connected){
-    netConnected=connected; clearTimeout(offlineTimer);
+    netConnected=connected; clearTimeout(offlineTimer); netSeen=true; if(connected && reloadOnNet){ reloadOnNet=false; location.reload(); return; }   // 🔒 V1 mzdy (1.10)
     if(connected){ goOnline(); if(devNeed){ let pw=''; try{ pw=localStorage.getItem('cp_devpw')||''; }catch(e){} if(pw) devAutoLogin(); } }   // prihlásenie zlyhalo bez internetu → skúsiť znova
     else offlineTimer=setTimeout(()=>{ if(!netConnected) goOffline(); }, 4000);
   }
@@ -5092,12 +6018,15 @@
     if(badFlex.length) out.push({ id:'badflex', title:'Žiadosti „chcem jeden z týchto dní“ od neznámych zamestnancov', count:badFlex.length, detail:`${badFlex.length} ${plural(badFlex.length,'žiadosť','žiadosti','žiadostí')}`, fixLabel:'Odstrániť', destructive:true, patch:Object.fromEntries(badFlex.map(id=>[`flex/${id}`,null])) });
     const badSwaps=Object.keys(swaps||{}).filter(id=>{ const x=swaps[id]; return x && (!names.has(x.from) || (x.to && x.to!==SWAP_ANY && !names.has(x.to))); });
     if(badSwaps.length) out.push({ id:'badswaps', title:'Výmeny smien s neznámymi zamestnancami', count:badSwaps.length, detail:`${badSwaps.length} ${plural(badSwaps.length,'žiadosť','žiadosti','žiadostí')}`, fixLabel:'Odstrániť', destructive:true, patch:Object.fromEntries(badSwaps.map(id=>[`swaps/${id}`,null])) });
-    // 7) kódy zamestnancov (iba upozornenie)
-    const noCode=(employees.list||[]).filter(e=>!String(e.code||'').trim()).map(e=>e.name);
-    if(noCode.length) out.push({ id:'nocode', title:'Zamestnanci bez kódu', count:noCode.length, detail:ex(noCode,8), info:true, note:'Bez kódu sa nemôžu prihlásiť. V zozname zamestnancov im vygeneruj nový kód (🔑).' });
-    const byCode={}; (employees.list||[]).forEach(e=>{ const c=String(e.code||'').trim(); if(c) (byCode[c]=byCode[c]||[]).push(e.name); });
-    const dupCodes=Object.values(byCode).filter(a=>a.length>1);
-    if(dupCodes.length) out.push({ id:'dupcodes', title:'Zamestnanci s rovnakým kódom', count:dupCodes.length, detail:ex(dupCodes.map(a=>a.join(' + ')),4), info:true, note:'Jeden kód by mal patriť jednému človeku. Vygeneruj jednému z nich nový (🔑).' });
+    // 7) kódy zamestnancov (iba upozornenie) – 🔒 V1 mzdy (C3b): kód zo zoznamu alebo z trezoru; kým sa trezor načítava, obe kontroly sa vynechajú
+    const codes=(employees.list||[]).map(e=>({ n:e.name, c:codeOfEmp(e) }));
+    if(!codes.some(x=>x.c===null)){
+      const noCode=codes.filter(x=>!x.c).map(x=>x.n);
+      if(noCode.length) out.push({ id:'nocode', title:'Zamestnanci bez kódu', count:noCode.length, detail:ex(noCode,8), info:true, note:'Bez kódu sa nemôžu prihlásiť. V zozname zamestnancov im vygeneruj nový kód (🔑).' });
+      const byCode=dict(); codes.forEach(x=>{ if(x.c) (byCode[x.c]=byCode[x.c]||[]).push(x.n); });
+      const dupCodes=Object.values(byCode).filter(a=>a.length>1);
+      if(dupCodes.length) out.push({ id:'dupcodes', title:'Zamestnanci s rovnakým kódom', count:dupCodes.length, detail:ex(dupCodes.map(a=>a.join(' + ')),4), info:true, note:'Jeden kód by mal patriť jednému človeku. Vygeneruj jednému z nich nový (🔑).' });
+    }
     return out;
   }
   async function fixDataIssues(ids){
@@ -5444,9 +6373,16 @@
     showToast('Údaje sa počas potvrdzovania stále menia – skús premenovať znova.');
   }
   async function removeEmployeeName(name){
+    if(notLive()) return;   // 🔒 V1 mzdy (K5)
     if(!manager||!dbAvailable) return;
+    const gone=employees.list.filter(e=>e.name===name), vw=vaultWanted(null);   // pred zápisom: po ňom už značku nemusí mať nikto
     const list=employees.list.filter(e=>e.name!==name);
-    if(await writeEmployees(list)) logEvent('', `Odstránený zamestnanec: ${name}`);
+    if(await writeEmployees(list)){
+      logEvent('', `Odstránený zamestnanec: ${name}`);
+      // 🔒 V1 mzdy (C3b, 1.8): v trezore aj kód, sadzbu a pokusy; keď to zlyhá, zvyšok odstráni oprava (1.11.8)
+      const p={}; if(vw) gone.forEach(e=>{ if(isPushId(e.id)){ p['mgr/emp/'+e.id]=null; p['mgr/try/'+e.id]=null; p['mgr/state/codeAt/'+e.id]=null; p['mgr/state/wageAt/'+e.id]=null; } });
+      if(Object.keys(p).length){ try{ await rtdb.ref().update(p); }catch(e){} }
+    }
     if(getRating(name)){ try{ await ratingsRef.child(ratingKey(name)).remove(); }catch(e){} }
     if(recFor(name)){ try{ await recurringRef.child(ratingKey(name)).remove(); }catch(e){} }
     if(getTarget(name)!==null){ try{ await targetsRef.child(ratingKey(name)).remove(); }catch(e){} }
@@ -5464,14 +6400,42 @@
     if(Object.keys(patch).length){ try{ await rtdb.ref().update(patch); }catch(e){ showToast('Dostupnosť sa nepodarilo vymazať, skús 🔍 Kontrolu údajov.'); } }
     if(myName===name){ myName=''; localStorage.removeItem('cp_myname'); }
   }
-  async function regenCode(name){
-    if(notLive()) return;   // (2026-11-28b, G3) zoznam z kópie je bez kódov
-    if(!manager||!dbAvailable) return;
-    // (2026-12-03b) {...e,code}: predtým {name,code} – „Nový kód“ zmazal človeku hodinovú sadzbu (wage) → 💰 Výplaty mu rátali hodinovku 0 €
-    const code=randomCode(); const list=employees.list.map(e=>e.name===name?{...e,code}:e);
-    if(await writeEmployees(list)) showToast(`Nový kód pre ${name}: ${code}`);
+  // 🔒 V1 mzdy (C3b, 1.8): kód príde z okna kódu (cmSaveGo) – sám ho negeneruje; true až po potvrdenom zápise kódu
+  async function regenCode(name, code){
+    if(notLive()) return false;   // (2026-11-28b, G3) zoznam z kópie je bez kódov
+    if(!manager||!dbAvailable) return false;
+    code=String(code==null?'':code); if(!/^[0-9]{4,8}$/.test(code)) return false;
+    const f=employees.list.filter(e=>e && e.name===name);
+    if(!f.length){ showToast(goneMsg(name)); return false; }
+    if(f.length>1){ showToast(manyNamesMsg(name), 4500); return false; }
+    const e=f[0];
+    if(!vaultWanted(e)){
+      // (2026-12-03b) {...e,code}: predtým {name,code} – „Nový kód“ zmazal človeku hodinovú sadzbu (wage) → 💰 Výplaty mu rátali hodinovku 0 €
+      const list=employees.list.map(x=>x===e?{...x,code}:x);
+      if(!(await writeEmployees(list))) return false;
+      showToast(`Nový kód pre ${name}: ${code}`, 5000); return true;
+    }
+    const b=vaultWriteBlock(); if(b){ showToast(b, 4000); return false; }   // K3
+    const id=e.id, empty=e.code==null || String(e.code).trim()==='';
+    if(!isPushId(id) || !(isMarker(e.code) || empty)){ vaultSoon('kod'); showToast(notInVaultMsg(name), 5000); return false; }
+    try{
+      if(empty){   // platné id bez kódu: najprv transakciou podľa id značka (K4), nič iné sa nemení; inak abort
+        const res=await employeesRef.transaction(cur=>{
+          if(cur==null || typeof cur!=='object') return;
+          const out=listOut(cur), k=Object.keys(out).find(j=>out[j] && out[j].id===id);
+          if(k===undefined || !(out[k].code==null || String(out[k].code).trim()==='')) return;
+          out[k]=Object.assign({}, out[k], { code:newMarker() });
+          return out;
+        }, undefined, false);
+        if(!res || !res.committed) throw new Error('abort');
+      }
+      await rtdb.ref().update({ ['mgr/emp/'+id+'/code']:code, ['mgr/try/'+id]:null, ['mgr/state/codeAt/'+id]:serverTs() });
+    }catch(x){ showToast(codeFailMsg(name), 5000); return false; }
+    showToast(`Nový kód pre ${name}: ${code}`, 5000);
+    return true;
   }
-  function doEmployeeLogin(name,code){
+  async function doEmployeeLogin(name,code){   // 🔒 V1 mzdy (C1, SPEC-MZDY 1.4): kód overí checkEmpCode (starý režim ako doteraz, trezor cez orákulum)
+    if(loginBusy) return;
     if(offlineMode) return heroLoginError('Si offline, prihlásiť sa nedá.');
     const lockUntil=Number(localStorage.getItem('cp_lockuntil')||0);
     if(Date.now()<lockUntil) return heroLoginError(`Príliš veľa pokusov. Skús to o ${Math.ceil((lockUntil-Date.now())/1000)} s.`);
@@ -5480,12 +6444,15 @@
     // (2026-11-28b) mená z uloženej kópie sú bez kódov: inak by prešiel PRÁZDNY kód a správny by hlásil chybu a zamkol – nepočíta sa ako pokus;
     // napísaný kód ostane v políčku; (2026-11-28b, G4) pokus sa zapamätá len v pamäti a liveGot ho po živých dátach raz zopakuje (alebo kód vymaže)
     if(offlineFromCache){ pendingLogin={ name, code:String(code) }; return heroLoginError(LOGIN_WAIT, true); }
-    // živé dáta, ale zamestnanec nemá kód (napr. po obnove zálohy): prázdny kód neprejde, nepočíta sa ako pokus
-    if(!String(entry.code||'').trim()) return heroLoginError('Nemáš pridelený kód – ozvi sa vedúcemu.');
-    if(String(entry.code)!==String(code).trim()){
-      loginFails++;
-      if(loginFails>=5){ loginFails=0; localStorage.setItem('cp_lockuntil',String(Date.now()+60000)); return heroLoginError('Príliš veľa pokusov. Skús to o minútu.'); }
-      return heroLoginError('Nesprávny kód.');
+    // živé dáta, ale zamestnanec nemá kód (napr. po obnove zálohy): prázdny kód neprejde, nepočíta sa ako pokus (checkEmpCode → 'nocode')
+    let r; loginBusy=true; renderHero();
+    try{ r=await checkEmpCode(entry, code); }catch(x){ r='err'; }finally{ loginBusy=false; }
+    // po čakaní: iné meno, už prihlásený, vedúci alebo offline → výsledok neplatí (1.4 bod 4)
+    const sel=$('employee');
+    if(myName || manager || offlineMode || offlineFromCache || (sel && sel.value!==name)){ if($('codeInput')) $('codeInput').value=''; renderAll(); return; }
+    if(r!=='ok'){
+      if(r==='bad'){ loginFails++; if(loginFails>=5){ loginFails=0; localStorage.setItem('cp_lockuntil',String(Date.now()+60000)); return heroLoginError('Príliš veľa pokusov. Skús to o minútu.'); } }
+      return heroLoginError(codeMsg(r));
     }
     if(!hubAllowed(name,'smeny')) return heroLoginError('Nemáš prístup do Smien. Ozvi sa vedúcemu.');
     loginFails=0; myName=name; localStorage.setItem('cp_myname',myName);
@@ -5493,7 +6460,7 @@
     showToast(`Vitaj, ${name.split(' ')[0]}!`);
     renderAll();
   }
-  function doLogout(){ myName=''; localStorage.removeItem('cp_myname'); try{ localStorage.setItem('waiter', JSON.stringify('')); }catch(e){} renderAll(); }
+  function doLogout(){ if(listVault() && !netOnline() && !confirm('Bez internetu sa nikto nový neprihlási kódom – odhlásiť aj tak?')) return; myName=''; localStorage.removeItem('cp_myname'); try{ localStorage.setItem('waiter', JSON.stringify('')); }catch(e){} renderAll(); }
   let heroErrMsg='';
   // (2026-11-28b, G4) prihlásenie kódom počas uloženej kópie { name, code } – len v pamäti, liveGot ho po živých dátach vynuluje
   let pendingLogin=null;
@@ -5571,8 +6538,8 @@
         <label for="employee">KTO SA PRIHLASUJE?</label>
         <select id="employee"><option value="">Vyber svoje meno</option>${employees.list.map(e=>`<option value="${esc(e.name)}">${esc(e.name)}</option>`).join('')}</select>
         <label for="codeInput">OSOBNÝ KÓD</label>
-        <input type="tel" inputmode="numeric" id="codeInput" placeholder="napr. 4821">
-        <button class="primary" id="loginBtn">Prihlásiť sa</button>
+        <input type="tel" inputmode="numeric" id="codeInput" maxlength="8" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="Tvoj kód">
+        <button class="primary" id="loginBtn"${loginBusy?' disabled':''}>${loginBusy?'Overujem…':'Prihlásiť sa'}</button>
         ${heroErrMsg?`<div class="err">${esc(heroErrMsg)}</div>`:''}
         <p>Kód ti pridelil vedúci zmeny.</p>
       </div>`;
@@ -5582,7 +6549,7 @@
     if(heroName){ $('employee').value=heroName; if($('employee').selectedIndex<0) $('employee').value=''; }
     if(heroCode) $('codeInput').value=heroCode;
     if(heroFocus==='employee'||heroFocus==='codeInput') $(heroFocus).focus();
-    $('loginBtn').onclick=()=>{ heroErrMsg=''; doEmployeeLogin($('employee').value, $('codeInput').value); };
+    $('loginBtn').onclick=()=>{ heroErrMsg=''; doEmployeeLogin($('employee').value, $('codeInput').value).catch(()=>{}); };
     $('codeInput').addEventListener('keydown', e=>{ if(e.key==='Enter') $('loginBtn').click(); });
   }
 
@@ -5735,16 +6702,17 @@
     const mn=MONTHS[rd.getMonth()];
     $('rmLabel').textContent=mn.charAt(0).toUpperCase()+mn.slice(1)+' '+rd.getFullYear();
     $('rmClosed').checked=rosterOnlyClosed;
+    paintCodeBtns();   // 🔒 V1 mzdy (C3b): ➕/🔑 vypnuté, kým sa kódy načítavajú (aj pri zbalenom zozname)
     if(!$('rosterBox').open) return;   // ⚡ (2026-11-28) zoznam (štatistiky každého za mesiac) len v rozbalenej časti; nakreslí ho toggle pri rozbalení
-    $('rosterList').innerHTML=employees.list.map(e=>`
+    $('rosterList').innerHTML=employees.list.map((e,i)=>`
       <div class="rrow">
         <div class="rname"><span class="avatar">${esc(e.name[0]||'?')}</span><span class="pname" data-person="${esc(e.name)}">${esc(e.name)}</span>${isPersonDone(e.name)?' <span class="done-mark" title="Označené ako hotovo">✅</span>':''}</div>
         ${rateBtns(e.name)}
-        <div class="rbtns"><span class="rcode">${esc(e.code)}</span>
+        <div class="rbtns">${rcodeHtml(e,i)}
           <button class="icon-btn" data-done="${esc(e.name)}" title="${isPersonDone(e.name)?'Zrušiť hotovo':'Označiť ako hotovo'}">${isPersonDone(e.name)?'✅':'☐'}</button>
           <button class="icon-btn" data-pnote="${esc(e.name)}" title="Súkromná poznámka">📝</button>
           <button class="icon-btn" data-rename="${esc(e.name)}" title="Premenovať">✎</button>
-          <button class="icon-btn" data-regen="${esc(e.name)}" title="Nový kód">↻</button>
+          <button class="icon-btn" data-regen="${esc(e.name)}" title="Nový kód">🔑</button>
           <button class="icon-btn danger" data-remove-emp="${esc(e.name)}" title="Odstrániť">×</button>
         </div>
         <div class="rstats">${statsHTML(e.name, ym)}</div>
@@ -5759,9 +6727,10 @@
     document.querySelectorAll('[data-pnote]').forEach(x=>x.onclick=()=>openPNote(x.dataset.pnote));
     // (2026-11-28b, G3) premenovanie, odstránenie a pridanie zamestnanca počas uloženej kópie: hláška ešte pred otázkou / bez vymazania mena
     document.querySelectorAll('[data-rename]').forEach(x=>x.onclick=()=>{ if(notLive()) return; const old=x.dataset.rename; const nw=prompt(`Nové meno pre „${old}“:`, old); if(nw!==null) renameEmployee(old,nw); });
-    document.querySelectorAll('[data-regen]').forEach(x=>x.onclick=()=>regenCode(x.dataset.regen));
+    document.querySelectorAll('[data-regen]').forEach(x=>x.onclick=()=>openCodeModal('regen', x.dataset.regen));   // 🔒 V1 mzdy (C3b): okno 🔑 Nový kód (1.8)
     document.querySelectorAll('[data-remove-emp]').forEach(x=>x.onclick=()=>{ if(notLive()) return; const n=x.dataset.removeEmp, tk=todayKey(), sm=Object.keys(schedule.days||{}).filter(k=>k>=tk && ((schedule.days[k]||{}).employees||[]).includes(n)).length; if(confirm(`Odstrániť "${n}" zo zoznamu?`+(sm?`\n\nMá zapísané budúce smeny (${sm}). Tie ostanú, uprav ich v kalendári.`:''))) removeEmployeeName(n); });
-    $('addEmpBtn').onclick=()=>{ if(notLive()) return; addEmployee($('newEmpInput').value); $('newEmpInput').value=''; };
+    $('addEmpBtn').onclick=()=>{ if(notLive()) return; openCodeModal('add', $('newEmpInput').value); };   // 🔒 V1 mzdy (C3b): okno ➕ (meno sa vymaže až po uložení)
+    paintCodeBtns();
   }
 
   function monthHTML(date){
@@ -6134,7 +7103,7 @@
 
   function renderSettings(){
     $('settingsSection').style.display = manager ? 'block' : 'none';
-    if(!manager){ weekDirty=false; return; }
+    if(!manager){ weekDirty=false; paintMzBox(); return; }   // 🔒 V1 mzdy (C3b): ⚙ 🔒 Kódy a sadzby sa skryje
     $('limitToggle').checked = limitCfg.enabled;
     $('limitRow').style.display = limitCfg.enabled ? 'flex' : 'none';
     if(document.activeElement!==$('limitDefault')) $('limitDefault').value = limitCfg.defaultLimit || '';
@@ -6148,6 +7117,7 @@
     if(!weekDirty) syncWeekInputs();
     renderFeatureList();
     renderCkSettings();
+    paintMzBox();   // 🔒 V1 mzdy (C3b): ⚙ 🔒 Kódy a sadzby (1.8)
   }
 
   function renderLegend(){
@@ -6175,7 +7145,7 @@
   }
 
   function renderAll(){
-    renderOfflineBanner();
+    renderOfflineBanner(); paintMgrBanner();
     if(!scheduleLoaded||!employeesLoaded){
       // (2026-10-31) neprihlásené zariadenie: namiesto prázdneho žltého pásu jasná výzva (heslo sa zadáva na úvode)
       if(devNeed) $('hero').innerHTML=`<div><span class="tag">SMENY</span><h1>PRIHLÁS<span>ZARIADENIE</span></h1><p class="lead">Smeny vidí len prihlásené zariadenie. Heslo zariadenia zadá vedúci raz na úvode – potom sa už otvára samo.</p></div>
@@ -6315,7 +7285,7 @@
   };
   $('pin').addEventListener('keydown',e=>{ if(e.key==='Enter') $('unlock').click(); });
   document.querySelectorAll('[data-close]').forEach(x=>x.onclick=()=>x.closest('.modal').classList.remove('open'));
-  document.querySelectorAll('.modal').forEach(x=>x.onclick=e=>{ if(e.target===x) x.classList.remove('open'); });
+  document.querySelectorAll('.modal').forEach(x=>x.onclick=e=>{ if(e.target===x && !x.hasAttribute('data-noclose')) x.classList.remove('open'); });   // 🔒 V1 mzdy (C3b): zoznam nových kódov sa ťukom mimo nezavrie
 
   // ---- šípka Späť na mobile: zavrie otvorené okno namiesto odchodu na úvod ----
   // Kým je otvorené nejaké okno, v histórii je jeden strážny záznam; Späť ho zje a zavrie posledné okno.
@@ -6334,6 +7304,7 @@
     navGuard=false;
     const top=modalStack[modalStack.length-1];
     if(top && top.classList.contains('open')){
+      if(top.hasAttribute('data-noclose')){ WH.pushState({cpModal:1},''); navGuard=true; return; }   // 🔒 V1 mzdy (C3b): zoznam nových kódov sa šípkou Späť nezavrie
       const x=top.querySelector('.close');
       if(x) x.click(); else top.classList.remove('open');
     }
@@ -6463,7 +7434,7 @@
     $('settingsModal').classList.add('open'); $('weekBox').open=true;
     try{ $('weekBox').scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
   };
-  $('backupBtn').onclick=()=>{ if(notLive()) return; downloadBackup(''); showToast('Záloha stiahnutá 💾'); };   // (2026-11-28b) záloha z kópie by bola bez kódov a hodnotení
+  $('backupBtn').onclick=async()=>{ if(!manager) return; if(notLive()) return; const s=$('backupSecret'); if(await downloadBackup('', !!(s&&s.checked))){ if(s) s.checked=false; showToast('Záloha stiahnutá 💾'); } };   // (2026-11-28b) záloha z kópie by bola bez kódov a hodnotení; 🔒 V1 mzdy (C3b): „aj kódy a sadzby“ sa po stiahnutí odškrtne
   $('restoreBtn').onclick=()=>$('restoreFile').click();
   $('restoreFile').onchange=async e=>{
     const f=e.target.files && e.target.files[0];
@@ -6472,6 +7443,40 @@
     catch(err){ showToast('Súbor sa nepodarilo prečítať.'); }
     e.target.value='';
   };
+
+  // ---- 🔒 V1 mzdy (C3b): okno kódu, „🔑 Nové kódy všetkým“, zoznam nových kódov, ⚙ 🔒 Kódy a sadzby, maska kódov ----
+  document.querySelectorAll('[data-cmlen]').forEach(x=>x.onclick=()=>{ if(!cm) return; cm.len=Number(x.dataset.cmlen); cm.picked=true; cmPropose(); });
+  $('cmNew').onclick=cmPropose;
+  $('cmCode').addEventListener('input',()=>{ cmErrSet(''); cmWhoHide(); cmPaint(); });
+  $('cmCode').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); cmSaveGo(); } });
+  $('cmSave').onclick=cmSaveGo;
+  $('cmWho').onclick=cmWhoShow;
+  document.querySelectorAll('[data-bclen]').forEach(x=>x.onclick=()=>{ if(!bc) return; bc.len=Number(x.dataset.bclen); bc.picked=true; bcPaint(); });
+  $('bcGo').onclick=bcRun;
+  $('blPrint').onclick=()=>{   // tlačí len zoznam kódov (print-codes), potom sa trieda zruší
+    const b=document.body;
+    if(b && b.classList) b.classList.add('print-codes');
+    const done=()=>{ if(b && b.classList) b.classList.remove('print-codes'); };
+    try{ window.addEventListener('afterprint', done, {once:true}); window.print(); }catch(e){ done(); }
+  };
+  $('blDone').onclick=()=>{ if(confirm('Zavrieť zoznam? Nové kódy potom už neuvidíš.')) $('bulkListModal').classList.remove('open'); };
+  $('mzBody').addEventListener('click',e=>{
+    const t=e.target && e.target.closest ? e.target.closest('[data-mzreset],[data-mzresetall],[data-mzbulk],[data-mzon],[data-mzon2],[data-mzback]') : null;
+    if(!t || !manager) return;
+    if(t.hasAttribute('data-mzon') || t.hasAttribute('data-mzon2')){ vaultAsked=true; empVaultSync(true, t.hasAttribute('data-mzon2')).catch(()=>{}); return; }   // (C4) 🔒 zapnúť / zapnúť znova
+    if(t.hasAttribute('data-mzback')){ vaultRollback().catch(()=>{}); return; }                                                // (C4) ↩
+    if(t.hasAttribute('data-mzreset')){ mzResetTry(t.dataset.mzreset); return; }
+    if(t.hasAttribute('data-mzresetall')){
+      if(!confirm('Vynulovať zlé pokusy všetkým zamestnancom?')) return;
+      rtdb.ref('mgr/try').remove().then(()=>showToast('Pokusy vynulované všetkým'), ()=>showToast('⚠ Pokusy sa nepodarilo vynulovať – skús znova.', 4000));
+      return;
+    }
+    if(t.hasAttribute('data-mzbulk')) openBulkCodes();
+  });
+  $('rosterList').addEventListener('click',e=>{ const el=e.target && e.target.closest ? e.target.closest('[data-rcode]') : null; if(el) rcodeReveal(el); });
+  [['codeModal',codeModalClear],['bulkCodeModal',bulkClear],['bulkListModal',bulkListClear]].forEach(([id,clear])=>{   // zatvorené okno sa vždy vyčistí (×, Zrušiť, Späť, ťuk mimo, odhlásenie)
+    const m=$(id); new MutationObserver(()=>{ if(!m.classList.contains('open')) clear(); }).observe(m,{attributes:true,attributeFilter:['class']});
+  });
 
   tickToday();
   renderAll();
