@@ -537,6 +537,16 @@
     if (p && p !== Object.prototype && typeof p === 'object' && !hasOwn(o, '__proto__')) o['__proto__'] = fn ? fn(p) : p;
     return o;
   }
+  // 🛟 (2026-12-23) Firebase pri zápise volá na každom objekte .hasOwnProperty – objekt bez prototypu (slovník vyššie, rec v histórii
+  // zrušených) celý zápis zhodí („hasOwnProperty is not a function“: od 2026-12-08b nešlo zmazať stôl ani atrakciu). fbPlain = hlboká
+  // kópia do obyčajných objektov s tými istými kľúčmi a hodnotami; „__proto__“ ostane bežným kľúčom (defineProperty, nie priradenie).
+  function fbPlain(v) {
+    if (!v || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map(x => fbPlain(x));
+    const o = {};
+    Object.keys(v).forEach(k => { Object.defineProperty(o, k, { value: fbPlain(v[k]), enumerable: true, writable: true, configurable: true }); });
+    return o;
+  }
   // polia záznamu, ktoré sa zobrazujú alebo porovnávajú: zlý tvar → text / číslo, inak preč (meno, stôl a typ ostanú aspoň „?“)
   const R_VIS = ['name', 'tableId', 'type'], R_TXT = ['note', 'by', 'tn', 'seat', 'stationId', 'rezAttr', 'grp', 'lbl', 'what', 'st', 'date', 'time', 'tableName'],
     R_NUM = ['reserveAt', 'createdAt', 'dur', 'startedAt', 'order', 'endedAt'], R_PPL = ['people', 'pg'], R_TS = ['reserveAt', 'createdAt', 'startedAt', 'endedAt'];
@@ -1438,7 +1448,8 @@
   const zrEntry = (k, o) => ({ k, at: firebase.database.ServerValue.TIMESTAMP, by: whoAmI() || 'zariadenie', src: 'rez', ...o, name: String(o.name || '').trim().slice(0, 80) || '?' });
   // zápis zrušenia aj so záznamom do histórie; bez nových pravidiel (zrOk false, alebo PERMISSION) sa zruší ako doteraz – bez záznamu
   // a s noLog (napr. kontakt sa vtedy zmaže hneď). Vráti true, keď sa záznam zapísal.
-  async function updZr(u, noLog = {}) {
+  async function updZr(u0, noLog = {}) {
+    const u = fbPlain(u0);   // 🛟 (2026-12-23) rec (slovník bez prototypu) → obyčajný objekt, inak Firebase zápis odmietne a zmazanie nejde
     const ref = firebase.database().ref(), zk = Object.keys(u).filter(p => p.includes('/zrusene/'));
     const strip = () => { zk.forEach(p => { delete u[p]; }); Object.assign(u, noLog); };
     if (zrOk === false || !zk.length) { strip(); await ref.update(u); return false; }
@@ -3252,7 +3263,7 @@
     else if (!loaded && !loadErr) { app.innerHTML = html + '<p class="empty">Načítavam rezervácie…</p>'; return; }
     else html += view === 'cal' ? preBoxHtml() + calHtml() : view === 'sheet' ? preBoxHtml() + sheetHtml() : view === 'play' ? playHtml() : preBoxHtml() + listHtml();
     html += `<p class="empty" style="font-size:12px;margin-top:14px">${env === 'test' ? '🧪 Testovacia časť – sem idú rezervácie z webu, kým je plugin v režime „Test“.' : '🟢 Ostré rezervácie zákazníkov z webu.'} Čo tu pridáš, upravíš alebo zrušíš, sa hneď ukáže na webe (obsadené / voľné časy).</p>
-      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-22</footer>`;
+      <footer>🎯 Rezervácie laser game (rezervacie.html) · verzia 2026-12-23</footer>`;
     if (f) html += formHtml();
     else if (af) html += attrFormHtml();
     else if (tf) html += tblFormHtml();
@@ -3788,6 +3799,19 @@
       messagingSenderId: "251580957782",
       appId: "1:251580957782:web:801f838e4cd65abb4027f7"
     });
+    // 🛟 (2026-12-23) poistka pre všetky zápisy: hodnota ide do Firebase ako obyčajné objekty (fbPlain) – slovník bez prototypu
+    // kdekoľvek v nej už zápis nezhodí. Keby SDK triedu nemalo, ostane všetko ako doteraz (opravené je aj updZr).
+    try {
+      const RP = firebase.database.Reference && firebase.database.Reference.prototype;
+      if (RP && !RP.cpPlain) {
+        ['set', 'update', 'push', 'setWithPriority'].forEach(m => { const f = RP[m];
+          if (typeof f === 'function') RP[m] = function (v, ...a) { return f.call(this, fbPlain(v), ...a); }; });
+        const tr = RP.transaction;
+        if (typeof tr === 'function') RP.transaction = function (fn, ...a) {
+          return tr.call(this, typeof fn === 'function' ? function (cur) { return fbPlain(fn.call(this, cur)); } : fn, ...a); };
+        Object.defineProperty(RP, 'cpPlain', { value: true });
+      }
+    } catch (e) { console.warn('[fbPlain] poistka zápisov sa nenainštalovala', e); }
     // 🕒 (2026-12-22, C6) čas servera: offset z Firebase (nie hodiny zariadenia) – pre GDPR a upratovanie kontaktov
     firebase.database().ref('.info/serverTimeOffset').on('value', s => { const v = s.val(); if (typeof v === 'number') setServerOffset(v); });
     firebase.database().ref('.info/connected').on('value', s => { netOk = !!s.val();
