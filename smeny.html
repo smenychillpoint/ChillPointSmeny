@@ -750,7 +750,7 @@
     <div class="legend" id="legend"></div>
     <footer>Každý deň je otvorený na prihlásenie, kým ho vedúci nezavrie. Potom už zmeny robí iba vedúci.
       <!-- pri nahrávaní na GitHub skontroluj: tento súbor = smeny.html (Smeny); index.html je úvodná stránka; pri každej úprave zmeň dátum -->
-      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-22· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
+      <div style="margin-top:8px;font-size:11px;opacity:.55;">📅 Appka SMENY (smeny.html) · verzia 2026-12-24· <a href="./" style="color:inherit">🏠 Úvod</a></div></footer>
   </main>
 
   <!-- všetky nastavenia vedúceho pokope (tlačidlo ⚙ Nastavenia hore); obsah #settingsSection sa sem presunie pri štarte -->
@@ -1633,9 +1633,11 @@ function vaultTick() {                   // Smeny v S2: raz za reláciu otázka 
 function vaultConfirmText(plan, n) {     // otázka pred zapnutím (1.11.3)
   const u = a => [...new Set(a)].join(', ');
   let t = '🔒 Zapnúť ochranu kódov a sadzieb?\n\n' +
-    'Prihlasovacie kódy a hodinové sadzby ' + (n === 1 ? '1 zamestnanca' : n + ' zamestnancov') + ' sa presunú tam, kam vidí len vedúci. ' +
+    'Prihlasovacie kódy a hodinové sadzby ' + (n === 1 ? '1 zamestnanca' : n + ' zamestnancov') + ' sa presunú zo zoznamu zamestnancov na chránené miesto. ' +
     'Kódy ostávajú rovnaké – zamestnanci sa prihlasujú ako doteraz. ' +
-    'Tablety a mobily ich už neprečítajú; kód pri prihlásení overí Firebase (treba internet). ' +
+    'Kódy uvidí len vedúci: tablety a mobily ich už neprečítajú, kód pri prihlásení overí Firebase (treba internet). ' +
+    'Sadzby appka ukáže tiež len vedúcemu. Kým však v Objednávkach (⚙ Nastavenia → Zamestnanci → 👁 Čo vidí personál v Uzávierke) nie sú hodinovky na „nikto – len vedúci“, ' +
+    'tablety a mobily si sadzby všetkých prečítajú na výpočet súm hodinoviek – zručný človek by ich tam vedel zistiť. Pri „nikto – len vedúci“ ich neprečítajú vôbec. ' +
     'Pri výpadku internetu sa na tabletoch nedá prihlásiť ani vystriedať kódom; kto je prihlásený, ostáva prihlásený.\n\n' +
     'Po zapnutí obnov stránku (Úvod, Smeny, Objednávky) na všetkých tabletoch a mobiloch. ' +
     'Staré otvorené stránky píšu „Nesprávny kód“ aj pri správnom kóde a vedúcemu by ukazovali hodinovky 0 € – stačí ich obnoviť. ' +
@@ -2979,6 +2981,10 @@ function vaultBannerHtml() {             // len V (do #mgrBanner)
     name=String(name==null?'':name).trim(); code=String(code==null?'':code);
     if(!name || !/^[0-9]{4,8}$/.test(code)) return false;
     if(employees.list.some(e=>e && sameName(e.name, name))){ showToast('Toto meno už existuje'); return false; }
+    // 👁 (2026-12-24) ostalo meno vo „vybraných“ po bývalom zamestnancovi (odstránenie bez internetu)? Preč – nový ho nezdedí
+    if(!(await payVisSelDrop(n=>sameName(n, name)))){ showToast('Nepodarilo sa uložiť (chýba oprávnenie alebo si offline).'); return false; }
+    if(notLive() || !manager || !dbAvailable) return false;   // počas čakania odhlásenie / výpadok
+    if(employees.list.some(e=>e && sameName(e.name, name))){ showToast('Toto meno už existuje'); return false; }   // medzitým pridal iný mobil
     const id=employeesRef.push().key;
     if(!vaultWanted(null)){   // starý režim: { id, name, code } do zoznamu (id pribudne už teraz, neškodí)
       if(!(await writeEmployees(employees.list.concat([{ id, name, code }])))) return false;
@@ -6292,8 +6298,9 @@ function vaultBannerHtml() {             // len V (do #mgrBanner)
     // (prihlásenie na smenu, oprava hodín) – zmena sa zostaví až z nich. Ak pod novým menom medzitým pribudlo ešte niečo, opýta sa znova.
     let okSig=null;
     for(let pass=0; pass<3; pass++){
-    let pr, ns;
-    try{ [pr, ns]=await Promise.all([onceT('meta/payroll'), onceT('access/noShareEmps')]); }
+    let pr, ns, pvs;
+    // (2026-12-24) 👁 aj „vybraní“, ktorí vidia sumy výplat v Uzávierke (access/payVis/sel) – sú pod menom ako noShareEmps
+    try{ [pr, ns, pvs]=await Promise.all([onceT('meta/payroll'), onceT('access/noShareEmps'), onceT('access/payVis/sel')]); }
     catch(e){ showToast('Premenovanie sa neuložilo – nepodarilo sa načítať hodiny z Uzávierky. Skús znova, keď bude internet.', 6000); return; }
     // počas čakania sa mohlo zmeniť (odhlásenie, iné zariadenie premenovalo / pridalo meno)
     if(!manager||!dbAvailable) return;
@@ -6302,14 +6309,15 @@ function vaultBannerHtml() {             // len V (do #mgrBanner)
     const pk0=ratingKey(oldName), pk1=ratingKey(newName), PF=['h','tm','w'];
     const payHas=(d,k)=>PF.some(f=>{ const v=((d||{})[f]||{})[k]; return v!==undefined && v!==null; });
     const nsArr=(Array.isArray(ns)?ns:Object.values(ns||{})).filter(x=>typeof x==='string');
+    const pvsArr=(Array.isArray(pvs)?pvs:Object.values(pvs&&typeof pvs==='object'?pvs:{})).filter(x=>typeof x==='string');
     // pod novým menom už niečo je (bývalý zamestnanec s rovnakým menom) → pripísalo by sa tomuto človeku
     { const prev=Object.keys(pr||{}).filter(day=>payHas(pr[day],pk1)).sort(), ha=hubAccess||{};
-      const nsHas=nsArr.includes(newName), haHas=!!(ha.e||{})[pk1] || !!(ha.rezWho||{})[pk1], sig=JSON.stringify([prev, nsHas, haHas]);
-      if((prev.length || nsHas || haHas) && sig!==okSig){
+      const nsHas=nsArr.includes(newName), haHas=!!(ha.e||{})[pk1] || !!(ha.rezWho||{})[pk1], pvHas=pvsArr.includes(newName), sig=JSON.stringify([prev, nsHas, haHas, pvHas]);
+      if((prev.length || nsHas || haHas || pvHas) && sig!==okSig){
         if(pass===2) break;   // už 3. okno – zmeny neprestávajú, OK by sa aj tak zahodilo → hláška nižšie
         if(!confirm(`Pod menom „${newName}“ už niečo je – asi po bývalom zamestnancovi s rovnakým menom:`
           + (prev.length?`\n• hodiny v Uzávierke z ${prev.length} ${plural(prev.length,'dňa','dní','dní')} (posledný ${fmtDayNum(prev[prev.length-1])} ${prev[prev.length-1].slice(0,4)})`:'')
-          + (nsHas?'\n• nastavenie „nedelí sa o %“':'') + (haHas?'\n• prístupy na úvode':'')
+          + (nsHas?'\n• nastavenie „nedelí sa o %“':'') + (haHas?'\n• prístupy na úvode':'') + (pvHas?'\n• povolenie vidieť sumy výplat v Uzávierke (👁 vybraní)':'')
           + `\n\nPo premenovaní by sa to pripísalo tomuto človeku. Radšej zvoľ iné meno (napr. s priezviskom).\n\nPremenovať aj tak?`)) return;
         okSig=sig; continue;   // znova načítať (zmeny počas okna)
       } }
@@ -6361,6 +6369,7 @@ function vaultBannerHtml() {             // len V (do #mgrBanner)
       PF.forEach(f=>{ const v=(d[f]||{})[pk0]; if(v!==undefined && v!==null){ patch[`meta/payroll/${day}/${f}/${pk1}`]=v; patch[`meta/payroll/${day}/${f}/${pk0}`]=null; } });
       payDays++; });
     if(nsArr.includes(oldName)) patch['access/noShareEmps']=[...new Set(nsArr.map(n=>n===oldName?newName:n))];
+    if(pvsArr.includes(oldName)) patch['access/payVis/sel']=[...new Set(pvsArr.map(n=>n===oldName?newName:n))];
     try{
       await rtdb.ref().update(patch);   // zoznam aj všetky smeny sa zmenia naraz
       showToast(`Premenované na ${newName}` + (days?` (upravených dní: ${days})`:'') + (payDays?` · hodiny v Uzávierke: ${payDays} ${plural(payDays,'deň','dni','dní')}`:'')
@@ -6372,6 +6381,30 @@ function vaultBannerHtml() {             // len V (do #mgrBanner)
     }
     showToast('Údaje sa počas potvrdzovania stále menia – skús premenovať znova.');
   }
+  // 👁 (2026-12-24) mená preč zo „vybraných“, ktorí vidia sumy výplat v Uzávierke (access/payVis/sel) – nový zamestnanec s rovnakým
+  // menom nesmie zdediť povolenie po bývalom. drop(meno) = ktoré meno preč. true = hotovo (alebo tam nebolo), false = nepodarilo sa
+  // načítať alebo uložiť (bez internetu, oprávnenie). Zápis ide transakciou – počíta z toho, čo je práve na serveri: keď sa pre výpadok
+  // oneskorí, nevráti mená, ktoré vedúci medzitým zmenil v Objednávkach (predtým by neskorý zápis prepísal „vybraných“ starou kópiou).
+  async function payVisSelDrop(drop){
+    const tmo=ms=>new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),ms));
+    const names=v=>(Array.isArray(v)?v:Object.values(v&&typeof v==='object'?v:{})).filter(x=>typeof x==='string');
+    try{
+      const ref=rtdb.ref('access/payVis/sel');
+      const v=await Promise.race([ref.once('value').then(s=>s.val()), tmo(6000)]);
+      if(!names(v).some(drop)) return true;   // meno tam nie je – nič sa nezapíše
+      const res=await Promise.race([ref.transaction(cur=>{
+        if(cur===null||cur===undefined) return null;   // ešte nenačítané – server pošle aktuálnu hodnotu a transakcia sa zopakuje
+        const arr=names(cur); if(!arr.some(drop)) return;   // medzitým preč – nič
+        const left=[...new Set(arr.filter(n=>!drop(n)))];
+        return left.length?left:null;
+      }, undefined, false), tmo(8000)]);
+      if(res&&res.committed) return true;
+      // (2026-12-24, kontrola 3) nič nezapísala: meno preč na serveri, ALEBO ho „odobral“ len predošlý pokus, ktorý ešte visí (pri výpadku sa zruší
+      // a meno by ostalo) – rozhodne server
+      const v2=await Promise.race([ref.once('value').then(s=>s.val()), tmo(6000)]);
+      return !names(v2).some(drop);
+    }catch(e){ return false; }
+  }
   async function removeEmployeeName(name){
     if(notLive()) return;   // 🔒 V1 mzdy (K5)
     if(!manager||!dbAvailable) return;
@@ -6382,6 +6415,8 @@ function vaultBannerHtml() {             // len V (do #mgrBanner)
       // 🔒 V1 mzdy (C3b, 1.8): v trezore aj kód, sadzbu a pokusy; keď to zlyhá, zvyšok odstráni oprava (1.11.8)
       const p={}; if(vw) gone.forEach(e=>{ if(isPushId(e.id)){ p['mgr/emp/'+e.id]=null; p['mgr/try/'+e.id]=null; p['mgr/state/codeAt/'+e.id]=null; p['mgr/state/wageAt/'+e.id]=null; } });
       if(Object.keys(p).length){ try{ await rtdb.ref().update(p); }catch(e){} }
+      // 👁 (2026-12-24) aj z „vybraných“ (presne toto meno – iný zamestnanec s podobným menom si povolenie nechá)
+      if(!(await payVisSelDrop(n=>n===name))) showToast(`👁 ${name}: nepodarilo sa skontrolovať povolenie vidieť sumy výplat v Uzávierke (internet?). Pozri v Objednávkach (⚙ Nastavenia → Zamestnanci → 👁): ak tam ${name} je, daj „zrušiť“.`, 6000);
     }
     if(getRating(name)){ try{ await ratingsRef.child(ratingKey(name)).remove(); }catch(e){} }
     if(recFor(name)){ try{ await recurringRef.child(ratingKey(name)).remove(); }catch(e){} }
