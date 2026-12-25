@@ -263,7 +263,7 @@ try { if (/(?:^|[?&])vyplaty(?:=([^&]*))?(?:&|$)/.test(location.search) || /^#vy
 <!-- 🎯 Rezervácie laser game (rezervacie.html) – odkaz dole, len pre vedúceho (2026-10-26) -->
 <div id="resLinkBox" class="hide" style="text-align:center;padding:22px 12px 0"><a href="rezervacie.html" style="display:inline-block;padding:12px 18px;border:1px solid #6fb3ff;color:#6fb3ff;font-weight:700;text-decoration:none;border-radius:10px">🎯 Rezervácie laser game ›</a></div>
 <!-- pri nahrávaní na GitHub skontroluj: tento súbor = objednavky.html (Objednávky); pri každej úprave zmeň dátum -->
-<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-24</div>
+<div id="verFoot" style="text-align:center;font-size:11px;opacity:.5;padding:18px 0 150px;">🍹 Appka OBJEDNÁVKY (objednavky.html) · verzia 2026-12-25</div>
 <div id="cart" class="cart hide"></div>
 
 <div id="employeeGate" class="login hide">
@@ -1545,6 +1545,11 @@ async function callInner(m, [col, id, action], body) {
       // iné % z tržby pre kategóriu: [{n: kategória, p: 0–100}]
       if (body.catPct !== undefined) u.catPct = (Array.isArray(body.catPct) ? body.catPct : [])
         .map(x => ({ n: str(x && x.n, 40), p: num(x && x.p) })).filter(x => x.n && x.p >= 0 && x.p <= 100).slice(0, 100);
+      // (2026-12-25) ✖️ násobky hodinovky: [{id, n: názov, f: násobok 1–10}] – „sviatok“ je vstavaný a vždy 2× (vyberá vedúci v Uzávierke)
+      if (body.wageMults !== undefined) u.wageMults = (Array.isArray(body.wageMults) ? body.wageMults : [])
+        .map(x => ({ id: str(x && x.id, 20), n: str(x && x.n, 30), f: Math.round(num(x && x.f) * 100) / 100 }))
+        .filter(x => /^[a-z0-9]{1,20}$/.test(x.id) && x.id !== '1x' && x.n && x.f >= 1 && x.f <= 10)
+        .map(x => x.id === 'sviatok' ? { id: 'sviatok', n: 'Sviatok', f: 2 } : x).slice(0, 30);
       // 🧊 ľad / 🥤 poháre podľa kategórie: [{n: kategória, ice: bool, glasses: bool}]
       if (body.catExtras !== undefined) u.catExtras = (Array.isArray(body.catExtras) ? body.catExtras : [])
         .map(x => ({ n: str(x && x.n, 40), ice: !!(x && x.ice), glasses: !!(x && x.glasses) })).filter(x => x.n && (x.ice || x.glasses)).slice(0, 100);
@@ -2105,7 +2110,14 @@ function normPayDay(d) {
   const o = recOf(d);
   ['h', 'w', 'tm'].forEach(k => { if (o[k] !== undefined) o[k] = auxMap(o[k], payVal); });
   ['tip', 'school'].forEach(k => { if (o[k] !== undefined && typeof o[k] !== 'string' && typeof o[k] !== 'number') delete o[k]; });
+  if (o.mult !== undefined) { const m = normMult(o.mult); if (m) o.mult = m; else delete o.mult; }   // ✖️ (2026-12-25) zlý násobok = ako nevybraný
   return fixF(o, ['tipMode'], []);
+}
+// ✖️ (2026-12-25) násobok hodinovky dňa {n: názov, f: 1–10} – iný tvar (text, f mimo rozsahu) = žiadny
+function normMult(v) {
+  v = recOf(v);
+  if (typeof v.f !== 'number' || !Number.isFinite(v.f) || v.f < 1 || v.f > 10) return null;
+  return { n: typeof v.n === 'string' ? v.n.trim().slice(0, 30) : '', f: Math.round(v.f * 100) / 100 };
 }
 const nextNo = n => ((typeof n === 'number' && isFinite(n) ? n : 0) % 999) + 1;   // meta/lastNo (objekt / text tam nezastaví objednávky)
 // záznam, ktorý nie je objekt (text, číslo, pole), ostane ako prázdny {id} – viditeľný a dá sa zmazať
@@ -6864,9 +6876,7 @@ function renderUzavierka() {
 
     <h2 style="margin-top:18px">Výplatná kalkulačka – ${fmtDay(uzavDate)}</h2>
     <div class="card">
-      ${isManager ? `<label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;padding:8px 10px;border-radius:10px;${isHoliday(dayKey) ? 'background:var(--warnbg);color:var(--warn);font-weight:700' : 'border:1px dashed var(--line)'}">
-        <input type="checkbox" style="width:22px;height:22px;flex:none" ${isHoliday(dayKey) ? 'checked' : ''} onchange="setHoliday(this.checked)">
-        <span>🎉 Sviatok – dvojnásobná hodinovka${skHolidayName(dayKey) ? ` <small>(${esc(skHolidayName(dayKey))})</small>` : ''}</span></label>` : isHoliday(dayKey) ? '<div id="payHolidayTxt" style="margin-bottom:12px;padding:8px 10px;border-radius:10px;background:var(--warnbg);color:var(--warn);font-weight:700">🎉 Sviatok – hodinovka ×2 (mení vedúci)</div>' : ''}
+      ${multPickHtml(dayKey)}
       ${empRows ? `<div id="payEmpList">${empRows}</div>` : isManager ? '<p class="muted">Zatiaľ žiadni zamestnanci. Pridaj ich v Smenách a nastav im sadzbu v Nastaveniach.</p>' : '<p class="muted">Zatiaľ žiadni zamestnanci.</p>'}
       ${offHtml}
       ${vis.p ? `<div class="row" style="margin-top:10px;gap:8px;align-items:center;padding-top:10px;border-top:1px solid var(--line)">
@@ -7517,12 +7527,147 @@ function skHolidayName(day) {
   return '';
 }
 function isHoliday(day) { const v = (sharedPay[day] || {}).holiday; return v === true ? true : v === false ? false : !!skHolidayName(day); }
-const wageMult = day => isHoliday(day) ? 2 : 1;
-function setHoliday(on) {
-  if (!isManager) { toast('Sviatok mení vedúci'); render(); return; }   // (V1, K9) sviatok mení hodinovku – len vedúci
-  const k = payDayKey(); sharedPay[k] = sharedPay[k] || {}; sharedPay[k].holiday = !!on;
-  payW(db.ref(`meta/payroll/${k}/holiday`).set(!!on)).catch(() => toast('Nepodarilo sa uložiť'));
+// ---------- ✖️ násobky hodinovky (2026-12-25, majiteľ: „dnes 3× a aj zajtra“, „pridáš to do nastavení“) ----------
+// Vedúci si v Nastaveniach → Zamestnanci pridá násobky (napr. „Vianoce 3×“, access/wageMults) a v 📊 Uzávierke pre deň jeden vyberie:
+// meta/payroll/{deň}/mult = {n: názov, f: násobok} a k tomu holiday = f ≥ 2 (staré appky ukážu aspoň 🎉 ×2 – po nahratí obnoviť zariadenia).
+// Bez vybraného násobku platí ako doteraz 🎉: štátny sviatok (alebo starý prepínač holiday) = Sviatok 2×, inak 1×. Vstavaný „Sviatok“ je
+// vždy 2×. Sumy sa nikde neukladajú – Uzávierka, CSV aj 💰 Výplaty ich rátajú z násobku dňa. Vyberá len vedúci (obsluha a 👁 len vidia).
+const WM_SV = { id: 'sviatok', n: 'Sviatok', f: 2 };
+let wmMemo = null;   // zoznam z access/wageMults, kým sa nastavenia nezmenia (S.access)
+function wageMultsList() {
+  const A = S.access || {};
+  if (wmMemo && wmMemo.a === A) return wmMemo.r;
+  let raw = Object.prototype.hasOwnProperty.call(A, 'wageMults') ? A.wageMults : null;
+  if (isRec(raw)) raw = Object.keys(raw).filter(k => /^\d{1,2}$/.test(k)).sort((a, b) => a - b).map(k => raw[k]);   // pole s dierou príde ako objekt
+  const out = [], ids = new Set(), names = new Set();
+  (Array.isArray(raw) ? raw : []).forEach(v => {
+    const x = recOf(v), id = typeof x.id === 'string' ? x.id : '';
+    if (!/^[a-z0-9]{1,20}$/.test(id) || id === '1x' || ids.has(id)) return;
+    if (id === 'sviatok') { if (!names.has('sviatok')) { ids.add(id); names.add('sviatok'); out.push({ ...WM_SV }); } return; }
+    const n = typeof x.n === 'string' ? x.n.trim().slice(0, 30) : '', nl = n.toLocaleLowerCase('sk');
+    if (!n || nl === 'sviatok' || names.has(nl)) return;
+    if (typeof x.f !== 'number' || !Number.isFinite(x.f) || x.f < 1 || x.f > 10) return;
+    ids.add(id); names.add(nl); out.push({ id, n, f: Math.round(x.f * 100) / 100 });
+  });
+  if (!ids.has('sviatok')) out.unshift({ ...WM_SV });
+  const r = out.slice(0, 30); wmMemo = { a: A, r }; return r;
+}
+const multAuto = day => isHoliday(day) ? { n: 'Sviatok', f: 2 } : { n: '', f: 1 };   // nevybraný násobok = ako 🎉 doteraz
+const multOf = day => (sharedPay[day] || {}).mult || multAuto(day);
+const wageMult = day => multOf(day).f;
+const isStdSviatok = m => !!m && m.n === 'Sviatok' && m.f === 2;
+const multEq = (a, b) => !!a && !!b && a.n === b.n && a.f === b.f;
+const fmtMult = f => String(f).replace('.', ',');
+const multOther = m => !!m && m.f !== 1 && !isStdSviatok(m);   // iný násobok ako 1× a 🎉 Sviatok 2×
+// 💰 Výplaty: značka pri dni (🎉 ako doteraz, iný násobok ✖️3) a poznámka v CSV (začína číslom – Excel z nej nespraví vzorec)
+const multTag = m => !m || m.f === 1 ? '' : isStdSviatok(m) ? ' 🎉' : ` ✖️${fmtMult(m.f)}`;
+const multCsv = m => !m || m.f === 1 ? '' : isStdSviatok(m) ? 'sviatok (2× hodinovka)' : `${fmtMult(m.f)}× hodinovka${m.n ? ` (${m.n})` : ''}`;
+// výber v Uzávierke (Výplatná kalkulačka): vedúci čipy, ostatní (PIN, zariadenie, 👁) len text, keď deň nie je 1×
+function multPickHtml(day) {
+  const rec = sharedPay[day] || {}, saved = rec.mult || null, sel = saved || multAuto(day), sk = skHolidayName(day);
+  const selTxt = `Hodinovka × ${esc(fmtMult(sel.f))}${sel.n ? ` (${esc(sel.n)})` : ''}`;
+  const box = 'margin-bottom:12px;padding:8px 10px;border-radius:10px;';
+  if (!isManager) {
+    if (sel.f === 1) return '';
+    return `<div id="payHolidayTxt" style="${box}background:var(--warnbg);color:var(--warn);font-weight:700">${isStdSviatok(sel) ? '🎉 Sviatok – hodinovka ×2 (mení vedúci)' : `✖️ ${selTxt} – vyberá vedúci`}</div>`;
+  }
+  const chips = [{ id: '1x', n: '', f: 1, t: '1× bežný deň' }, ...wageMultsList().map(x => ({ id: x.id, n: x.n, f: x.f, t: `${x.n} ${fmtMult(x.f)}×` }))];
+  const hit = chips.find(c => multEq(sel, c));
+  const chip = (c, on) => `<button type="button" class="btn${on ? '' : ' ghost'}" style="width:auto;padding:6px 12px;font-size:14px;margin:0" onclick="setDayMult(${jsArg(c.id)})">${esc(c.t)}${on && !saved ? ' <small>(predvolené)</small>' : ''}</button>`;
+  let html = chips.map(c => chip(c, c === hit)).join('');
+  // vybraný násobok sa medzitým v Nastaveniach premenoval / zmenil / zmazal – deň si ho nechá, kým vedúci nevyberie iný
+  if (!hit) html += `<span class="btn" style="width:auto;padding:6px 12px;font-size:14px;margin:0;cursor:default">${esc(`${sel.n || 'bez názvu'} ${fmtMult(sel.f)}×`)} <small>(uložené)</small></span>`;
+  const hv = rec.holiday, old = saved && typeof hv === 'boolean' && hv !== (saved.f >= 2) ? (hv ? 'zapol' : 'vypol') : '';
+  const note = old ? `⚠ 🎉 sviatok ${old} niekto v starej verzii appky – ťukni na správny násobok.`
+    : !saved && typeof hv === 'boolean' && hv !== !!sk ? `🎉 sviatok ${hv ? 'zapnutý' : 'vypnutý'} ručne (starý prepínač)${sk ? ` – ${esc(sk)}` : ''}.`
+    : sk ? `🎉 ${esc(sk)} – štátny sviatok${saved ? '' : ', predvolene Sviatok 2×'}.` : '';
+  return `<div id="payMult" style="${box}${sel.f !== 1 ? 'background:var(--warnbg)' : 'border:1px dashed var(--line)'}">
+        <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><b style="font-size:14px">✖️ Hodinovka:</b>${html}</div>
+        ${sel.f !== 1 ? `<div style="margin-top:6px;color:var(--warn);font-weight:700">${selTxt}</div>` : ''}
+        <small class="muted" style="display:block;margin-top:4px">${note ? note + ' ' : ''}<a href="#" onclick="goWageMults();return false">Násobky upraviť v Nastaveniach</a></small></div>`;
+}
+// odkaz z Uzávierky: Nastavenia → Zamestnanci s rozbalenou sekciou ✖️ a posunom na ňu (sekcie sú inak zbalené – openSecs).
+// Na samostatnej stránke 💰 Výplat goRole otvorí Nastavenia ako novú stránku (tam sa len otvorí karta Zamestnanci).
+function goWageMults() {
+  openSecs.add('zamestnanci|✖️ Násobky hodinovky');
+  goRole('nastavenia', 'zamestnanci');
+  const h = $('#wmSec'); if (!h || role !== 'nastavenia') return;
+  // lepkavá hlavička (na iPhone PWA aj s výrezom) by inak prekryla nadpis sekcie → posun tesne pod jej skutočnú výšku
+  const hd = document.querySelector('header'), box = h.closest('details') || h;
+  const y = Math.max(0, Math.round(box.getBoundingClientRect().top + scrollY - (hd ? hd.getBoundingClientRect().height : 0) - 8));
+  if (navIgnorePop) navPopY = y;   // náš history.back (odobratie stráže) by inak po popstate vrátil obrazovku navrch
+  navKeepY(y);
+}
+function setDayMult(id) {
+  if (!isManager) { toast('Násobok hodinovky vyberá len vedúci'); render(); return; }
+  if (!sharedPayLoaded || sharedPayErr) { toast('Výplaty sa ešte nenačítali – skús o chvíľu'); return; }
+  const m = id === '1x' ? { n: '', f: 1 } : wageMultsList().find(x => x.id === id), val = m ? normMult({ n: m.n, f: m.f }) : null;
+  if (!val) { toast('Násobok sa medzitým zmenil – vyber znova'); render(); return; }
+  const k = payDayKey(), u = { mult: val, holiday: val.f >= 2 };
+  sharedPay[k] = Object.assign(sharedPay[k] || {}, u);
+  payW(db.ref(`meta/payroll/${k}`).update(u)).catch(() => toast('Nepodarilo sa uložiť'));
+  toast(`✖️ Hodinovka ${fmtMult(val.f)}×${val.n ? ` (${val.n})` : ''} ✓`);
   render();
+}
+// Nastavenia → Zamestnanci → ✖️ Násobky hodinovky (len vedúci; access píše len vedúci aj podľa pravidiel)
+async function wageMultSave(list, ok) {
+  if (!isManager) return;
+  try { await call('PUT', '/api/access', { wageMults: list }); if (ok) toast(ok); }
+  catch (e) { if (!e || (!e.code && !e.shown)) toast('Nepodarilo sa uložiť'); }   // call()/fail() už chybu ukázali
+  finally { safeRender(); }   // kým vedúci píše do ďalšieho políčka, prekreslí sa až po jeho opustení
+}
+const wmF = v => { const s = String(v ?? '').trim(); return s ? num(s) : NaN; };
+const wmLow = s => String(s).toLocaleLowerCase('sk');
+function wmNameErr(n, list, id) {
+  if (!n) return 'Zadaj názov';
+  if (wmLow(n) === 'sviatok') return 'Názov „Sviatok“ je vyhradený';
+  if (list.some(y => y.id !== id && wmLow(y.n) === wmLow(n))) return 'Taký názov už je';
+  return '';
+}
+async function wageMultAdd() {
+  if (!isManager) return;
+  const nEl = $('#wmNewN'), fEl = $('#wmNewF'), n = str(nEl && nEl.value, 30), f = wmF(fEl && fEl.value), list = wageMultsList();
+  const err = wmNameErr(n, list, null) || (!(f >= 1 && f <= 10) ? 'Násobok musí byť od 1 do 10 (napr. 1,5)' : '') || (list.length >= 30 ? 'Najviac 30 násobkov' : '');
+  if (err) return toast(err);
+  const act = document.activeElement; if (act === nEl || act === fEl) act.blur();   // Enter v políčku: po uložení hneď prekresliť (nový riadok, prázdne políčka)
+  const base = 'm' + Math.floor(now()).toString(36);   // now() môže mať desatinné ms (bodka by neprešla kontrolou id)
+  let id = base; for (let i = 2; list.some(x => x.id === id); i++) id = base + i;
+  await wageMultSave([...list, { id, n, f }], `✖️ ${n} ${fmtMult(f)}× pridané ✓`);
+}
+async function wageMultSetN(id, v) {
+  if (!isManager) return;
+  const list = wageMultsList(), x = list.find(y => y.id === id), n = str(v, 30);
+  if (!x || id === 'sviatok' || n === x.n) return safeRender();
+  const err = wmNameErr(n, list, id); if (err) { toast(err); return safeRender(); }
+  await wageMultSave(list.map(y => y.id === id ? { ...y, n } : y), `Premenované na „${n}“ ✓`);
+}
+async function wageMultSetF(id, v) {
+  if (!isManager) return;
+  const list = wageMultsList(), x = list.find(y => y.id === id), f = wmF(v);
+  if (!x || id === 'sviatok') return safeRender();
+  if (!(f >= 1 && f <= 10)) { toast('Násobok musí byť od 1 do 10 (napr. 1,5)'); return safeRender(); }
+  if (f === x.f) return safeRender();
+  await wageMultSave(list.map(y => y.id === id ? { ...y, f } : y), `${x.n}: ${fmtMult(f)}× ✓`);
+}
+async function wageMultDel(id) {
+  if (!isManager) return;
+  const list = wageMultsList(), x = list.find(y => y.id === id);
+  if (!x || id === 'sviatok') return;
+  if (!confirm(`Zmazať násobok „${x.n} ${fmtMult(x.f)}×“? Dni, ktoré ho už majú vybraný, si ho nechajú.`)) return;
+  await wageMultSave(list.filter(y => y.id !== id), `🗑 ${x.n} zmazané`);
+}
+function wageMultsCard() {
+  const row = 'class="row" style="gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)"';
+  return `<h2 id="wmSec">✖️ Násobky hodinovky</h2><div class="card">
+      <p class="muted" style="font-size:13px;margin:0 0 6px">V 📊 Uzávierke (Výplatná kalkulačka) vedúci vyberie pre deň jeden násobok – hodinovka sa ním vynásobí. Obsluha ho tam len vidí. Štátny sviatok sa predvolí na „Sviatok 2×“. Zmena tu nemení dni, ktoré už násobok majú vybraný.</p>
+      ${wageMultsList().map(x => x.id === 'sviatok'
+        ? `<div ${row}><b style="flex:1;min-width:140px">Sviatok</b><b>2×</b><small class="muted" style="flex-basis:100%">štátny sviatok sa predvolí sám · vždy 2×</small></div>`
+        : `<div ${row}><input type="text" maxlength="30" aria-label="Názov násobku" style="flex:1;min-width:140px" value="${esc(x.n)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="wageMultSetN(${jsArg(x.id)},this.value)">
+          <input type="text" inputmode="decimal" aria-label="Násobok" style="width:70px;font-weight:700" value="${esc(fmtMult(x.f))}" onkeydown="if(event.key==='Enter')this.blur()" onchange="wageMultSetF(${jsArg(x.id)},this.value)"><span class="muted">×</span>
+          <button type="button" class="btn ghost" style="width:auto;padding:6px 10px" title="Zmazať" onclick="wageMultDel(${jsArg(x.id)})">🗑</button></div>`).join('')}
+      <div ${row}><input id="wmNewN" type="text" maxlength="30" placeholder="Názov, napr. Vianoce" style="flex:1;min-width:140px" onkeydown="if(event.key==='Enter'){event.preventDefault();$('#wmNewF').focus()}">
+        <input id="wmNewF" type="text" inputmode="decimal" placeholder="napr. 3" style="width:70px" onkeydown="if(event.key==='Enter'){event.preventDefault();wageMultAdd()}"><span class="muted">×</span>
+        <button type="button" class="btn" style="width:auto;padding:6px 12px" onclick="wageMultAdd()">➕ Pridať</button></div></div>`;
 }
 // ---------- 📅 kto má v daný deň smenu (zo Smien, len čítanie; obnovuje sa každých 5 min) ----------
 const shiftCache = {};
@@ -7590,7 +7735,9 @@ async function downloadPayrollCsv() {
   if (openTotal > 0) rows.push(['Ešte nezaplatené na stoloch (ráta sa do percent) €', openTotal.toFixed(2)]);
   // (2026-10-29) 📍 sektory (napr. Quiz) – v uzávierke pre vedúceho len „z toho Quiz“ a suma
   uzSectors().forEach(sec => rows.push(['z toho ' + sec.n + ' €', sectorStats(paidToday, sec).total.toFixed(2)]));
-  if (isHoliday(payDayKey())) rows.push(['Sviatok – dvojnásobná hodinovka', skHolidayName(payDayKey()) || 'áno']);
+  { const m = multOf(payDayKey());   // ✖️ (2026-12-25) 🎉 Sviatok 2× ako doteraz, iný násobok s názvom (text začína číslom – nie vzorec)
+    if (isStdSviatok(m)) rows.push(['Sviatok – dvojnásobná hodinovka', skHolidayName(payDayKey()) || 'áno']);
+    else if (m.f !== 1) rows.push(['Násobok hodinovky', `${fmtMult(m.f)}×${m.n ? ` – ${m.n}` : ''}`]); }
   if (num(schoolOf(payDayKey())) > 0) rows.push(['z toho škola / uzavretá spoločnosť €', (num(schoolOf(payDayKey())) || 0).toFixed(2), ...(vis.p ? [schoolPct() !== null ? schoolPct() + ' %' : ''] : [])]);
   if (vis.p) {
     if (excludedRevenue > 0) rows.push(['z toho bez percent (' + ((S.access && S.access.noPctItems) || []).join(', ') + ') €', excludedRevenue.toFixed(2)]);
@@ -7774,7 +7921,7 @@ function vyDaySt(k, oldest) {
 // jeden deň PRESNE ako 📊 Uzávierka (renderUzavierka): list = zaplatené objednávky dňa vrátane 👤 (tie vypadnú až po splitDupFilter)
 function payDayCalc(day, list) {
   const paid = splitDupFilter(list || []).filter(o => !o.staff);
-  const dayHours = dayHoursOf(day), tip = num(tipOf(day)) || 0, mult = wageMult(day);
+  const dayHours = dayHoursOf(day), tip = num(tipOf(day)) || 0, m = multOf(day), mult = m.f;   // ✖️ násobok dňa ako v Uzávierke
   const { orders: pctOrders, openTotal, pctAmount } = payBasis(parseISODate(day), paid);
   const { names, sharers, tipFor, tipI, shareOf } = payShares(dayHours, pctAmount, tip, pctOrders, day);
   const emp = Object.create(null); (S.employees || []).forEach(e => { if (e && e.name) emp[e.name] = e; });   // (bod 4) bez prototypu – meno „constructor“ nie je zamestnanec
@@ -7784,7 +7931,7 @@ function payDayCalc(day, list) {
     rows[n] = { h, hourly: e ? h * wageOf(e) * mult : 0, share: shareOf(n), tip: tipFor(n), known: !!e };
   });
   return { k: day, total: sumOrders(paid), openTotal, nPaid: paid.length, pctAmount: sharers.length ? pctAmount : 0, tip, tipPaid: names.length ? tipI.paid : 0,
-    holiday: mult > 1, hours: names.length, rows };
+    holiday: mult > 1, m, hours: names.length, rows };
 }
 // celý mesiac: po ľuďoch (sumy dňa na centy ako v Uzávierke) + upozornenia
 function vyCalc(ym, e) {
@@ -7794,7 +7941,7 @@ function vyCalc(ym, e) {
   // eur(+ trinkgeľ) = „spolu“ – každý zaokrúhlený zo SKUTOČNÝCH súm (súčet zaokrúhlených častí sa od neho vie líšiť o cent)
   days.forEach(d => Object.keys(d.rows).forEach(n => {
     const x = d.rows[n], it = { k: d.k, h: x.h, hourly: vyR2(x.hourly), share: vyR2(x.share), tip: vyR2(x.tip),
-      noTip: vyR2(x.hourly + x.share), all: vyR2(x.hourly + (x.share + x.tip)), st: d.st, holiday: d.holiday };   // poradie sčítania ako empTotal v Uzávierke
+      noTip: vyR2(x.hourly + x.share), all: vyR2(x.hourly + (x.share + x.tip)), st: d.st, holiday: d.holiday, m: d.m };   // poradie sčítania ako empTotal v Uzávierke
     const p = per[n] = per[n] || { name: n, known: x.known, days: 0, h: 0, hourly: 0, share: 0, tip: 0, noTip: 0, all: 0, list: [] };
     p.days++; p.h += it.h; p.hourly += it.hourly; p.share += it.share; p.tip += it.tip; p.noTip += it.noTip; p.all += it.all; p.list.push(it);
   }));
@@ -7877,8 +8024,8 @@ function vyDetail(p) {
     <div>hodinovka ${eur(p.hourly)} + podiel z tržby ${eur(p.share)} → <b>${eur(p.noTip)}</b> bez trinkgeltu</div>
     <div>+ trinkgeľ ${eur(p.tip)} → <b>${eur(p.all)}</b> s trinkgeltom</div>
     <div class="vyday vydh"><span>Deň</span><span>Hod.</span><span>Bez trinkg.</span><span>Trinkgeľ</span><span>Spolu</span></div>
-    ${p.list.map(x => `<button type="button" class="vyday" onclick="vyGoDay('${x.k}')"><span>${vyDayTxt(x.k)}${x.holiday ? ' 🎉' : ''}${x.st !== 'ok' ? ' ⚠' : ''}</span><span>${vyH(x.h)}</span><span>${eur(x.noTip)}</span><span>${eur(x.tip)}</span><span><b>${eur(x.all)}</b></span></button>`).join('')}
-    <small class="muted">Ťukni na deň = jeho 📊 Uzávierka (tam sa opravujú hodiny a trinkgeľ). 🎉 sviatok = dvojnásobná hodinovka, ⚠ = % z tržby neisté.${p.cents ? ' Sumy dní sú na centy ako v Uzávierke, preto časti a súčet môžu nesedieť o pár centov.' : ''}</small>
+    ${p.list.map(x => `<button type="button" class="vyday" onclick="vyGoDay('${x.k}')"><span>${vyDayTxt(x.k)}${multTag(x.m)}${x.st !== 'ok' ? ' ⚠' : ''}</span><span>${vyH(x.h)}</span><span>${eur(x.noTip)}</span><span>${eur(x.tip)}</span><span><b>${eur(x.all)}</b></span></button>`).join('')}
+    <small class="muted">Ťukni na deň = jeho 📊 Uzávierka (tam sa opravujú hodiny a trinkgeľ). 🎉 sviatok = dvojnásobná hodinovka${p.list.some(x => multOther(x.m)) ? ', ✖️ = iný násobok hodinovky (✖️3 = 3×)' : ''}, ⚠ = % z tržby neisté.${p.cents ? ' Sumy dní sú na centy ako v Uzávierke, preto časti a súčet môžu nesedieť o pár centov.' : ''}</small>
   </div>`;
 }
 function renderVyplaty() {
@@ -7926,7 +8073,7 @@ function renderVyplaty() {
       <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);margin-top:4px;padding-top:4px"><span>Bez trinkgeltu</span><b>${eur(T.noTip)}</b></div>
       <div class="row" style="justify-content:space-between"><span class="muted">Trinkgeľ spolu</span><b>${eur(T.tip)}</b></div>
       <div class="row" style="justify-content:space-between;border-top:2px solid var(--ink);margin-top:4px;padding-top:4px"><b>S trinkgeltom</b><b>${eur(T.all)}</b></div>
-      <p class="muted" style="font-size:12px;margin:8px 0 0">${R.worked} ${R.worked === 1 ? 'deň' : R.worked < 5 ? 'dni' : 'dní'} so zapísanými hodinami. Ťukni na meno = rozpis po dňoch. Ráta sa ako v Uzávierke: hodinovka (sviatok 2×) + podiel z % z tržby (${esc(vyPctTxt())}) + trinkgeľ; sadzby a % sú dnešné.${T.cents ? ' Každý deň je na centy ako v Uzávierke, preto súčet riadkov vyššie môže o pár centov nesedieť.' : ''}</p>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">${R.worked} ${R.worked === 1 ? 'deň' : R.worked < 5 ? 'dni' : 'dní'} so zapísanými hodinami. Ťukni na meno = rozpis po dňoch. Ráta sa ako v Uzávierke: hodinovka (sviatok 2×${R.days.some(d => d.hours && multOther(d.m)) ? ', ✖️ iné násobky podľa dňa' : ''}) + podiel z % z tržby (${esc(vyPctTxt())}) + trinkgeľ; sadzby a % sú dnešné.${T.cents ? ' Každý deň je na centy ako v Uzávierke, preto súčet riadkov vyššie môže o pár centov nesedieť.' : ''}</p>
     </div>` : `<div class="empty">${R.days.length && R.days[R.days.length - 1].k < vyPayLimit() ? `Údaje za ${vyLabel(ym)} sa už neuchovávajú (hodiny a trinkgelty 120 dní, platby 63 dní).` : `V mesiaci ${vyLabel(ym)} zatiaľ nikto nemá v 📊 Uzávierke zapísané hodiny.`}</div>`}
     ${W.length ? `<div class="card" style="margin-top:10px;border-color:var(--warn)">
       ${W.map(t => `<p style="margin:0 0 6px;font-size:13px;color:var(--warn)">⚠ ${esc(t)}</p>`).join('')}
@@ -7950,9 +8097,9 @@ async function vyCsv() {
   rows.push(['Spolu', '', vyH(T.h), '', n2(T.hourly), n2(T.share), n2(T.noTip), n2(T.tip), n2(T.all)]);
   rows.push([], ['Po dňoch'], ['Deň', 'Meno', 'Hodiny', 'Hodinovka €', 'Podiel z tržby €', 'Bez trinkgeltu €', 'Trinkgeľ €', 'S trinkgeltom €', 'Poznámka']);
   R.people.forEach(p => p.list.forEach(x => rows.push([x.k, nm(p.name), vyH(x.h), n2(x.hourly), n2(x.share), n2(x.noTip), n2(x.tip), n2(x.all),
-    [x.holiday ? 'sviatok (2× hodinovka)' : '', x.st === 'gone' ? '% z tržby chýba (platby zmazané)' : x.st === 'part' ? '% z tržby môže byť neúplné' : ''].filter(Boolean).join(', ')])));
+    [multCsv(x.m), x.st === 'gone' ? '% z tržby chýba (platby zmazané)' : x.st === 'part' ? '% z tržby môže byť neúplné' : ''].filter(Boolean).join(', ')])));
   const W = vyWarnTxt(R.warn); if (W.length) { rows.push([]); W.forEach(t => rows.push(['⚠ ' + t])); }
-  rows.push([], ['Ráta sa ako v Uzávierke: hodinovka (hodiny × sadzba, sviatok 2×) + podiel z % z tržby (' + vyPctTxt() + ') + trinkgeľ; sadzby a % sú dnešné.']);
+  rows.push([], ['Ráta sa ako v Uzávierke: hodinovka (hodiny × sadzba, sviatok 2×' + (R.days.some(d => d.hours && multOther(d.m)) ? ', iné násobky podľa dňa' : '') + ') + podiel z % z tržby (' + vyPctTxt() + ') + trinkgeľ; sadzby a % sú dnešné.']);
   if (T.cents) rows.push(['Každý deň je zaokrúhlený na centy ako v Uzávierke (aj „Bez trinkgeltu“ a „S trinkgeltom“), preto súčet častí môže o pár centov nesedieť.']);
   const esc2 = v => { const s = String(v ?? ''); return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const csv = '﻿' + rows.map(r => r.map(esc2).join(';')).join('\r\n'), fname = `vyplaty_${ym}.csv`;
@@ -8413,6 +8560,7 @@ function renderSettings() {
         <input type="text" min="0" max="100" step="0.5" inputmode="decimal" placeholder="—" style="width:80px;font-size:18px;font-weight:700" value="${esc(schoolPct() !== null ? schoolPct() : '')}" onkeydown="if(event.key==='Enter')this.blur()" onchange="setSchoolPct(this.value)"><span class="muted">%</span>
       </div>
       <p class="muted" style="font-size:12px;margin:6px 0 0">Ráta sa z celej tržby dňa, okrem položiek nižšie. Rozdelí sa rovným dielom medzi tých, čo majú v Uzávierke zapísané hodiny (a nemajú odškrtnuté „delí sa o %“).</p></div>
+    ${wageMultsCard()}
     <h2>🚫 Z čoho personál NEDOSTÁVA %</h2><div class="card">
       <p class="muted" style="font-size:13px;margin:0">Zaškrtni len výnimky (napr. Pixel, vstupné). Všetko ostatné sa ráta do %. Rýchla platba s „🚫 Bez %“ sa vynechá sama.</p>
       <div style="margin-top:8px">${noPctBlock || '<p class="muted" style="font-size:13px">Najprv pridaj položky do menu.</p>'}</div></div>
